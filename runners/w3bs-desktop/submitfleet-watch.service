@@ -1,0 +1,16 @@
+[Unit]
+Description=SubmitFleet campaign watcher (drives wiley + oscar desktops)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/share/mise/shims/node %h/submitfleet-runner/bin/watch.mjs --hosts wiley,oscar --budget 60
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CLAUDE_BIN=%h/.local/share/mise/shims/claude
+WorkingDirectory=%h/submitfleet-runner
+StandardOutput=append:%h/submitfleet-runner/watch.log
+StandardError=append:%h/submitfleet-runner/watch.log
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=default.target

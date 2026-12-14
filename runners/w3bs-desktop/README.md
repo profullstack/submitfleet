@@ -49,6 +49,21 @@ node runners/w3bs-desktop/run.mjs --campaign cmp_... --host wiley --limit 25 --b
 State (what was attempted, and spend) is kept per campaign in `~/submitfleet-runner/state-<campaign>.json`,
 so re-running continues where it stopped; evidence PNGs go to `~/submitfleet-runner/evidence/`.
 
+## Hands-off: the watcher
+
+`watch.mjs` keeps every running campaign moving with nobody starting it. Every 10 minutes it lists
+the workspace's campaigns and, newest first, runs one runner shard per desktop host on any campaign
+with unattempted submissions, one campaign at a time. It waits while any other runner is active
+(one desktop takes one agent). Per-campaign extra facts: `~/.config/submitfleet-runner/facts-<campaign>.json`.
+
+On dev2 it runs as a user service (`submitfleet-watch.service` here; the runner files live in
+`~/submitfleet-runner/bin/`):
+
+```sh
+cp submitfleet-watch.service ~/.config/systemd/user/ && systemctl --user enable --now submitfleet-watch
+tail -f ~/submitfleet-runner/watch.log
+```
+
 ## History
 
 - 2026-10-15, dev3 container, hdtilt.com, 25 directories, $1.70: 0 submitted, 24 stopped for a
