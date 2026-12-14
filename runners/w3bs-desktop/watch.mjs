@@ -20,7 +20,9 @@ const CFG = join(HOME, '.config', 'submitfleet-runner');
 const DIR = join(HOME, 'submitfleet-runner');
 const KEY = readFileSync(join(CFG, 'submitfleet.key'), 'utf8').trim();
 const BASE = process.env.SUBMITFLEET_API ?? 'https://submitfleet.pwa.pit.world/api/v1';
-const HOSTS = o.hosts.split(',').map((h) => h.trim()).filter(Boolean);
+// --hosts wiley,oscar,bonita=$HOME/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome
+// (host, or host=browser binary when the host has no google-chrome)
+const HOSTS = o.hosts.split(',').map((h) => h.trim()).filter(Boolean).map((h) => { const [name, browser] = h.split('='); return { name, browser }; });
 const log = (...a) => console.log(new Date().toISOString().slice(0, 19), ...a);
 
 async function api(path) {
@@ -43,7 +45,7 @@ async function pending(c) {
 }
 
 function runShard(id, host, n) {
-  const args = [join(HERE, 'run.mjs'), '--campaign', id, '--host', host, '--mcp-port', String(17801 + n), '--shard', `${n + 1}/${HOSTS.length}`, '--limit', '500', '--budget', o.budget];
+  const args = [join(HERE, 'run.mjs'), '--campaign', id, '--host', host.name, ...(host.browser ? ['--browser', host.browser] : []), '--mcp-port', String(17801 + n), '--shard', `${n + 1}/${HOSTS.length}`, '--limit', '500', '--budget', o.budget];
   const facts = join(CFG, `facts-${id}.json`);
   if (existsSync(facts)) args.push('--facts', facts);
   return new Promise((resolve) => {
@@ -61,9 +63,11 @@ for (;;) {
     for (const c of list) {
       const n = await pending(c);
       if (!n) continue;
-      log(`${c.id}: ${n} submissions to work on ${HOSTS.join(' + ')}`);
+      log(`${c.id}: ${n} submissions to work on ${HOSTS.map((h) => h.name).join(' + ')}`);
       const codes = await Promise.all(HOSTS.map((h, i) => runShard(c.id, h, i)));
       log(`${c.id}: shards exited ${codes.join(',')}`);
+      // What the agents left for a person becomes a myna hand-off card (needs `myna cloud login`).
+      await new Promise((resolve) => spawn(process.execPath, [join(HERE, 'make-handoffs.mjs')], { stdio: ['ignore', 'inherit', 'inherit'] }).on('exit', resolve));
       // Re-list right away after a clean pass so a newly started campaign goes next; after a failed
       // shard (desktop down, say) wait the interval instead of retrying in a tight loop.
       worked = codes.every((x) => x === 0);
