@@ -13,14 +13,16 @@ Live at https://submitfleet.pwa.pit.world.
 
 - **Accounts:** sign up with a passkey, email + password, or an emailed link. Each account gets its own
   workspace. `submitfleet login` signs the CLI in through the browser (OAuth 2.1 + PKCE).
-- **Catalog:** 339 launch sites and directories (the CC0 awesome-submitlist catalog), 203 free to list,
-  with price, eligibility, audience, link type and traffic for each.
+- **Catalog:** 563 launch sites, directories and press outlets: the CC0 awesome-submitlist catalog (339,
+  203 free to list) plus 224 more from startupsauce's "320+ Places To List Your Business" (name, submit
+  URL and domain authority only; pricing unverified). awesome-submitlist entries carry price, eligibility,
+  audience, link type and traffic.
 - **Assisted submissions:** for every destination SubmitFleet prepares each form field from your approved
   product facts, links the submit page and tracks submitted, live (with the listing URL), rejected or skipped.
   Destinations are ranked by fit, and niche or platform-only directories that do not match your product are
   left unchecked.
 - **Automatic submissions:** only where a destination's API permits it and an adapter has been proven
-  against it. Today that is **0 of 339** (`submitfleet coverage report`); the TinyLaunch adapter is
+  against it. Today that is **0 of 563** (`submitfleet coverage report`); the TinyLaunch adapter is
   contract-tested but has not made a live submission yet.
 
 ## What the engine enforces
