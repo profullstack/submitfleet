@@ -14,7 +14,7 @@
 // need a password typed, and facts not in the kit.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -61,12 +61,19 @@ const where = o.host ? `w3bs desktop on ${o.host}` : 'w3bs desktop container';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // Shards share one state file, so re-read it before each write rather than trusting memory.
+// Atomic: write a sibling temp file then rename, so a full disk (ENOSPC) or a concurrent shard
+// never leaves a truncated state or credentials file behind; the old file survives instead.
+function writeAtomic(file, text, mode = 0o644) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, text, { mode });
+  renameSync(tmp, file);
+}
 const loadState = () => (existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { attempted: {}, spent: 0 });
 function record(id, entry, cost) {
   const s = loadState();
   s.attempted[id] = entry;
   s.spent = (s.spent ?? 0) + cost;
-  writeFileSync(STATE, JSON.stringify(s, null, 2));
+  writeAtomic(STATE, JSON.stringify(s, null, 2));
   return s;
 }
 const loadCreds = () => (existsSync(CREDS) ? JSON.parse(readFileSync(CREDS, 'utf8')) : {});
@@ -74,7 +81,7 @@ function credsFor(slug) {
   const all = loadCreds();
   if (!all[slug]) {
     all[slug] = { email: ACCOUNT_EMAIL, username: ACCOUNT_USER, password: `${randomBytes(12).toString('base64url')}a7!`, created_at: new Date().toISOString(), used: false };
-    writeFileSync(CREDS, JSON.stringify(all, null, 2), { mode: 0o600 });
+    writeAtomic(CREDS, JSON.stringify(all, null, 2), 0o600);
   }
   return all[slug];
 }
@@ -82,7 +89,7 @@ function markCredsUsed(slug, used) {
   const all = loadCreds();
   if (all[slug]) {
     all[slug].used = all[slug].used || used;
-    writeFileSync(CREDS, JSON.stringify(all, null, 2), { mode: 0o600 });
+    writeAtomic(CREDS, JSON.stringify(all, null, 2), 0o600);
   }
 }
 
