@@ -33,6 +33,8 @@ const { values: o } = parseArgs({
     'no-accounts': { type: 'boolean' },
     'dry-run': { type: 'boolean' },
     login: { type: 'string' },
+    facts: { type: 'string' },
+    retry: { type: 'string' },
     model: { type: 'string', default: 'claude-sonnet-5-5' },
   },
 });
@@ -165,9 +167,13 @@ async function mcpConfig() {
 }
 
 // ── The agent ────────────────────────────────────────────────────────────────
+// --facts <json file>: extra owner-supplied facts ({"Pricing": "..."}) added to every kit, for
+// facts the approved profile lacks that directories keep asking for. Same rule: never invented.
+const EXTRA = o.facts ? Object.entries(JSON.parse(readFileSync(o.facts, 'utf8'))).map(([label, value]) => ({ label, value })) : [];
+
 function prompt(kit, creds) {
   const d = kit.destination;
-  const fields = kit.fields.map((f) => `- ${f.label}${f.max ? ` (max ${f.max} chars)` : ''}: ${f.value}`).join('\n');
+  const fields = [...kit.fields, ...EXTRA].map((f) => `- ${f.label}${f.max ? ` (max ${f.max} chars)` : ''}: ${f.value}`).join('\n');
   const account = creds
     ? `If the directory needs an account to submit, create one or sign in with exactly:
 - email: ${creds.email}
@@ -182,7 +188,8 @@ Wait 20-30 seconds and run it again if nothing has arrived yet (up to 6 tries). 
   return `You are submitting a product listing to the directory "${d.name}" on the user's desktop, using the w3bs-desktop tools.
 
 Google Chrome is already open (maximized) on the submission page: ${d.submit_url}
-First call desktop_status, then task_begin. Observe with desktop_windows / desktop_screenshot / desktop_inspect, act with mouse_* and keyboard_* naming the Chrome window, and observe again after each step. End with task_end.
+First call desktop_status, then task_begin. Prefer the browser_* tools (Chrome's DevTools is on 127.0.0.1:9222): read the page as text, click and fill fields through them; fall back to desktop_screenshot / mouse_* / keyboard_* naming the Chrome window when they cannot reach something. Observe again after each step. End with task_end.
+On macOS, Chrome password fields turn on Secure Keyboard Entry, which blocks OS keystrokes: fill passwords through the browser tools. Dismiss notification banners that cover the page.
 
 Approved facts. Never invent or guess a fact (numbers, prices, customers, dates, people, awards):
 ${fields}
@@ -256,9 +263,14 @@ Your FINAL message must be exactly one line of JSON: {"outcome":"signed_in|needs
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 const limit = Number(o.limit), budget = Number(o.budget);
+const START = Date.now();
 const seen = loadState().attempted;
+// --retry "secure keyboard,missing_fact: pricing": attempt again the items whose recorded outcome was
+// needs_human/failed with a reason containing one of these, e.g. after adding a fact or a fix.
+const RETRY = (o.retry ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+const retryable = (a) => RETRY.length > 0 && ['needs_human', 'failed'].includes(a.outcome) && !(a.retried_at && Date.parse(a.retried_at) >= START) && RETRY.some((r) => `${a.reason} ${a.notes}`.toLowerCase().includes(r));
 const queue = (await api('GET', `/campaigns/${o.campaign}/queue`))
-  .filter((i) => i.state === 'needs_human' && i.mode === 'assisted' && i.fit !== 'weak' && !seen[i.id])
+  .filter((i) => i.state === 'needs_human' && i.mode === 'assisted' && i.fit !== 'weak' && (!seen[i.id] || retryable(seen[i.id])))
   .filter((_, n) => n % shardN === shardI - 1);
 log(`campaign ${o.campaign} on ${where} (shard ${o.shard}): ${queue.length} waiting; up to ${limit}, budget $${budget} (spent so far $${(loadState().spent ?? 0).toFixed(2)})`);
 const mcp = o['dry-run'] ? null : await mcpConfig();
@@ -267,7 +279,8 @@ let done = 0;
 for (const item of queue) {
   if (done >= limit) break;
   if ((loadState().spent ?? 0) >= budget) { log(`budget reached; stopping`); break; }
-  if (loadState().attempted[item.id]) continue; // another shard took it
+  const prev = loadState().attempted[item.id];
+  if (prev && !retryable(prev)) continue; // done, or another shard took it
   const kit = await api('GET', `/submissions/${item.id}/kit`);
   if (!kit.destination.submit_url) continue;
   log(`→ ${kit.destination.name} (${kit.destination.submit_url})`);
@@ -278,7 +291,7 @@ for (const item of queue) {
   const { cost, turns, result } = await runAgent(prompt(kit, creds), mcp);
   if (creds) markCredsUsed(item.destination, Boolean(result.account_created));
   const shot = screenshot(join(EVID, `${item.id}.png`));
-  const entry = { at: new Date().toISOString(), destination: item.destination, host: o.host ?? 'container', ...result, cost, turns, evidence: shot };
+  const entry = { at: new Date().toISOString(), ...(prev ? { retried_at: new Date().toISOString(), previous: prev.reason } : {}), destination: item.destination, host: o.host ?? 'container', ...result, cost, turns, evidence: shot };
   const s = record(item.id, entry, cost);
   appendFileSync(REPORT, JSON.stringify({ id: item.id, ...entry }) + '\n');
   const note = `automated (${where}): ${result.reason || ''}${result.notes ? ` | ${result.notes}` : ''}`.slice(0, 1900);
