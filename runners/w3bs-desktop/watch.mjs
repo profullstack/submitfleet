@@ -64,8 +64,10 @@ for (;;) {
       log(`${c.id}: ${n} submissions to work on ${HOSTS.join(' + ')}`);
       const codes = await Promise.all(HOSTS.map((h, i) => runShard(c.id, h, i)));
       log(`${c.id}: shards exited ${codes.join(',')}`);
-      worked = true;
-      break; // re-list after each campaign so a newly started one goes next
+      // Re-list right away after a clean pass so a newly started campaign goes next; after a failed
+      // shard (desktop down, say) wait the interval instead of retrying in a tight loop.
+      worked = codes.every((x) => x === 0);
+      break;
     }
     if (worked) continue;
   } catch (e) {

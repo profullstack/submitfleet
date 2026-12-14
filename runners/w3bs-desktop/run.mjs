@@ -14,7 +14,7 @@
 // need a password typed, and facts not in the kit.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -151,7 +151,9 @@ function screenshot(file) {
 // small local proxy in front of the tunnel rewrites Host; that lets several hosts run side by side.
 let tunnel = null;
 async function mcpConfig() {
-  const file = join(CFG, o.host ? `mcp-${o.host}.json` : 'mcp.json');
+  // Per process: a second runner for the same host must never overwrite this one's proxy port.
+  const file = join(CFG, o.host ? `mcp-${o.host}-${process.pid}.json` : 'mcp.json');
+  if (o.host) process.on('exit', () => { try { unlinkSync(file); } catch { /* gone */ } });
   if (!o.host) return file;
   const token = readCfg(`${o.host}.token`);
   if (!token) throw new Error(`${CFG}/${o.host}.token is missing: on ${o.host} run \`w3bs desktop agents add ${o['desktop-agent']}\` + \`agents update --policy broad ${o['desktop-agent']}\` and copy its token file here`);
@@ -297,6 +299,12 @@ for (const item of queue) {
   openBrowser(kit.destination.submit_url);
   await new Promise((r) => setTimeout(r, 9000));
   const { cost, turns, result } = await runAgent(prompt(kit, creds), mcp);
+  // The desktop connection itself failed (tunnel, broker, Chrome DevTools): not this directory's
+  // outcome. Record nothing and stop, so the item is retried later instead of burned as failed.
+  if (result.outcome === 'failed' && /ECONNREFUSED|refused the connection|failed to connect|desktop_unavailable|browser_unavailable/i.test(`${result.reason} ${result.notes ?? ''}`)) {
+    log(`  desktop connection failed (${result.reason}); stopping without recording`);
+    process.exit(3);
+  }
   if (creds) markCredsUsed(item.destination, Boolean(result.account_created));
   const shot = screenshot(join(EVID, `${item.id}.png`));
   const entry = { at: new Date().toISOString(), ...(prev ? { retried_at: new Date().toISOString(), previous: prev.reason } : {}), destination: item.destination, host: o.host ?? 'container', ...result, cost, turns, evidence: shot };
