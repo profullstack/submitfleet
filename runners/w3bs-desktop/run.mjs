@@ -183,6 +183,7 @@ function prompt(kit, creds) {
 Accept only the terms needed to list. Uncheck newsletters/marketing where possible.
 If the site emails a verification code or link, run the inbox tool (Bash): node ${INBOX} --minutes 20 --from "<a word from the directory's name or domain>"
 Wait 20-30 seconds and run it again if nothing has arrived yet (up to 6 tries). Type the code, or open the verification link by typing it into Chrome's address bar. Then continue to the submission.
+If an account already exists for that email and the password is rejected (an older run made it), use the site's "forgot password" for ${creds.email}, get the reset link with the inbox tool, set the password to exactly the one above, then sign in.
 "Continue with Google/GitHub" is allowed ONLY if Chrome is already signed in there and no password has to be typed; otherwise use email sign-up. If email sign-up is not offered at all, STOP (needs_human, "sso_only").`
     : `If submitting requires creating an account or signing in, STOP (needs_human, "account_required").`;
   return `You are submitting a product listing to the directory "${d.name}" on the user's desktop, using the w3bs-desktop tools.
