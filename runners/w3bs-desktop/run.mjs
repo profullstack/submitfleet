@@ -36,6 +36,8 @@ const { values: o } = parseArgs({
     facts: { type: 'string' },
     retry: { type: 'string' },
     model: { type: 'string', default: 'claude-sonnet-5-5' },
+    // Browser binary on a Linux host (Chromium-family; takes Chrome flags). $HOME expands on the host.
+    browser: { type: 'string', default: 'google-chrome' },
   },
 });
 if (!o.campaign && !o.login) throw new Error('--campaign (or --login <name>) is required');
@@ -126,7 +128,7 @@ function openBrowser(url) {
   if (OS === 'Darwin') {
     sh(`open -na 'Google Chrome' --args --user-data-dir="$HOME/.sf-chrome" ${CHROME_FLAGS} --new-window ${q(url)}`);
   } else {
-    sh(`${LINUX_ENV} setsid -f google-chrome --ozone-platform-hint=auto --user-data-dir="$HOME/.config/sf-chrome" ${CHROME_FLAGS} --new-window ${q(url)} >/dev/null 2>&1 </dev/null`);
+    sh(`${LINUX_ENV} setsid -f ${o.browser} --ozone-platform-hint=auto --user-data-dir="$HOME/.config/sf-chrome" ${CHROME_FLAGS} --new-window ${q(url)} >/dev/null 2>&1 </dev/null`);
   }
 }
 
