@@ -412,7 +412,7 @@ const FEE_BY_PRICING: Record<string, string> = { free: 'source_labeled_free', pa
  * import can make a destination available for assisted submission but never for
  * unattended execution. A record whose domain already exists is refreshed in place.
  */
-export async function importSubmitlist(db: Db, records: SubmitlistRecord[], source: string): Promise<{ created: number; updated: number; skipped: number }> {
+export async function importSubmitlist(db: Db, records: SubmitlistRecord[], source: string, license = 'CC0-1.0'): Promise<{ created: number; updated: number; skipped: number }> {
   let created = 0;
   let updated = 0;
   let skipped = 0;
@@ -447,7 +447,7 @@ export async function importSubmitlist(db: Db, records: SubmitlistRecord[], sour
       categories_json: JSON.stringify(r.categories ?? []),
       fee_conditions: r.pricing_note ?? null,
       source,
-      source_license: 'CC0-1.0',
+      source_license: license,
     };
     const existing = await one<{ id: string; fee_status: string }>(db, 'SELECT id, fee_status FROM destinations WHERE slug = ? OR listing_group = ? ORDER BY slug = ? DESC LIMIT 1', r.slug, group, r.slug);
     if (existing) {

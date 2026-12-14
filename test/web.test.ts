@@ -71,7 +71,7 @@ describe('pages', () => {
     expect(res.headers.get('referrer-policy')).toBe('same-origin');
     const html = await res.text();
     expect(html).not.toContain('{{');
-    expect(html).toMatch(/<b>339<\/b><span>destinations in the catalog/);
+    expect(html).toMatch(/<b>563<\/b><span>destinations in the catalog/);
   });
 
   it('the app redirects to sign-in when signed out, and pages carry no inline script or style', async () => {

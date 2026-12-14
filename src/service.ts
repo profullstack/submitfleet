@@ -530,11 +530,22 @@ export class SubmitFleet {
 
   catalogStats = () => catalog.catalogStats(this.db, new Set(this.adapters.keys()));
 
-  /** Loads the bundled curated catalog (CC0) and the reviewed seed records. Idempotent. */
+  /** Loads the bundled catalogs (awesome-submitlist CC0, startupsauce facts) and the reviewed seed records. Idempotent. */
   loadBundledCatalog = async () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'catalog');
-    const list = JSON.parse(readFileSync(join(root, 'submitlist.json'), 'utf8')) as { destinations: catalog.SubmitlistRecord[]; source?: string };
-    const imported = await catalog.importSubmitlist(this.db, list.destinations, list.source ?? 'https://github.com/alvinunreal/awesome-submitlist');
+    // Bundled lists, imported in order. A later list only adds domains the earlier ones lack (deduped when the
+    // file was built), so it never overwrites the richer awesome-submitlist records.
+    const imported = { created: 0, updated: 0, skipped: 0 };
+    for (const [file, fallbackSource, fallbackLicense] of [
+      ['submitlist.json', 'https://github.com/alvinunreal/awesome-submitlist', 'CC0-1.0'],
+      ['startupsauce.json', 'https://www.startupsauce.com/', 'facts-only'],
+    ] as const) {
+      const list = JSON.parse(readFileSync(join(root, file), 'utf8')) as { destinations: catalog.SubmitlistRecord[]; source?: string; license?: string };
+      const r = await catalog.importSubmitlist(this.db, list.destinations, list.source ?? fallbackSource, list.license ?? fallbackLicense);
+      imported.created += r.created;
+      imported.updated += r.updated;
+      imported.skipped += r.skipped;
+    }
     const seed = JSON.parse(readFileSync(join(root, 'seed.json'), 'utf8')) as { destinations: catalog.DestinationInput[] };
     let seeded = 0;
     for (const d of seed.destinations) {
