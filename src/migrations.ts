@@ -502,4 +502,9 @@ CREATE TABLE directory_accounts (
   PRIMARY KEY (workspace_id, destination_id)
 )`,
   },
+  {
+    // A badge copied from the directory's own embed code: printed as given, data attributes and all.
+    version: 10,
+    sql: `ALTER TABLE product_listings ADD COLUMN attrs_json TEXT`,
+  },
 ];

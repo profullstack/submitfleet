@@ -393,6 +393,13 @@ export class SubmitFleet {
     await products.requireProduct(this.db, a.workspaceId, productId);
     return listings.addListing(this.db, a.workspaceId, productId, i, this.config.publicFetch);
   };
+  /** The badge a directory wants to see on the product's site, from its embed code. */
+  badgeAdd = async (a: Actor, submissionId: string, html: string) => {
+    ws.requireOwner(a);
+    const i = await ledger.getIntent(this.db, a.workspaceId, submissionId);
+    const d = await this.requireDestination(i.destination_id);
+    return listings.addBadge(this.db, a.workspaceId, i.product_id, d.slug, html);
+  };
   listingRemove = async (a: Actor, productId: string, id: string) => {
     ws.requireOwner(a);
     await listings.removeListing(this.db, a.workspaceId, productId, id);
