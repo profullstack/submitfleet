@@ -52,6 +52,8 @@ const CFG = join(HOME, '.config', 'submitfleet-runner');
 const DIR = join(HOME, 'submitfleet-runner');
 const EVID = join(DIR, 'evidence');
 mkdirSync(EVID, { recursive: true });
+const EMPTY = join(DIR, 'empty');
+mkdirSync(EMPTY, { recursive: true });
 const readCfg = (f) => (existsSync(join(CFG, f)) ? readFileSync(join(CFG, f), 'utf8').trim() : null);
 const SF_KEY = readCfg('submitfleet.key');
 if (!SF_KEY) throw new Error(`${CFG}/submitfleet.key is missing (an owner key for the campaign's workspace)`);
@@ -278,10 +280,12 @@ Your FINAL message must be exactly one line of JSON and nothing else:
 function runAgent(text, mcp) {
   return new Promise((resolve) => {
     const allowed = [OS === 'vnc' ? 'mcp__desktop__*' : 'mcp__w3bs-desktop__*', `Bash(node ${INBOX}:*)`];
-    const args = ['-p', text, '--mcp-config', mcp, '--strict-mcp-config', '--allowedTools', ...allowed, '--model', o.model, '--max-turns', '120', '--output-format', 'json'];
+    const args = ['-p', text, '--mcp-config', mcp, '--strict-mcp-config', '--allowedTools', ...allowed,
+      // It reads strangers' pages: no file tools, none of the owner's own settings or permissions, an empty folder.
+      '--tools', 'Bash', '--setting-sources', '', '--permission-mode', 'default', '--model', o.model, '--max-turns', '120', '--output-format', 'json'];
     const env = { ...process.env, SF_INBOX_ACCOUNT: process.env.SF_INBOX_ACCOUNT ?? ACCOUNT_USER };
     if (ANTHROPIC) env.ANTHROPIC_API_KEY = ANTHROPIC;
-    const p = spawn(process.env.CLAUDE_BIN ?? 'claude', args, { cwd: CFG, env });
+    const p = spawn(process.env.CLAUDE_BIN ?? 'claude', args, { cwd: EMPTY, env });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     const t = setTimeout(() => p.kill('SIGTERM'), 20 * 60_000);
