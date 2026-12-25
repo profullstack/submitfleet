@@ -207,6 +207,9 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
     const nonce = newNonce();
     const body = page('index.html')
       .replace('{{FOOTER}}', await siteFooter([{ label: 'Docs', href: '/docs' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }, { label: 'Sign in', href: '/login' }], nonce))
+      .replaceAll('{{FREE_SUBMISSIONS}}', String(fleet.billing.config.freeSubmissions))
+      .replaceAll('{{PRICE}}', String(fleet.billing.config.priceUsd))
+      .replaceAll('{{PRO_DAYS}}', String(fleet.billing.config.days))
       .replaceAll('{{TOTAL}}', String(stats.total))
       .replaceAll('{{FREE}}', String(stats.free))
       .replaceAll('{{DIRECTORIES}}', String((stats.by_channel.directory ?? 0) + (stats.by_channel.citation ?? 0)))

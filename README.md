@@ -157,3 +157,10 @@ record carries contract-test and live-submission evidence through a reviewed reg
 ## License
 
 MIT
+
+## Charging
+
+The hosted service meters prepared submissions: `SUBMITFLEET_FREE_SUBMISSIONS` (10) are free, then Pro is
+`SUBMITFLEET_PRO_USD` (19) for `SUBMITFLEET_PRO_DAYS` (30) through CoinPay's hosted checkout. It is on only when
+`COINPAY_API_KEY` and `COINPAY_WEBHOOK_SECRET` are set, with the business webhook at `/hooks/coinpay`; a self-hosted
+copy without them is not metered.

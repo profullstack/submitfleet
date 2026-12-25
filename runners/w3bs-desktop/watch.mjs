@@ -22,6 +22,7 @@ const KEY = readFileSync(join(CFG, 'submitfleet.key'), 'utf8').trim();
 const BASE = process.env.SUBMITFLEET_API ?? 'https://submitfleet.pwa.pit.world/api/v1';
 // --hosts wiley,oscar,bonita=$HOME/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome
 // (host, or host=browser binary when the host has no google-chrome)
+// c0mpute: a desktop rented for the run (rented.mjs) instead of one of our machines.
 const HOSTS = o.hosts.split(',').map((h) => h.trim()).filter(Boolean).map((h) => { const [name, browser] = h.split('='); return { name, browser }; });
 const log = (...a) => console.log(new Date().toISOString().slice(0, 19), ...a);
 
@@ -45,7 +46,7 @@ async function pending(c) {
 }
 
 function runShard(id, host, n) {
-  const args = [join(HERE, 'run.mjs'), '--campaign', id, '--host', host.name, ...(host.browser ? ['--browser', host.browser] : []), '--mcp-port', String(17801 + n), '--shard', `${n + 1}/${HOSTS.length}`, '--limit', '500', '--budget', o.budget];
+  const args = [...(host.name === 'c0mpute' ? [join(HERE, 'rented.mjs')] : [join(HERE, 'run.mjs'), '--host', host.name, ...(host.browser ? ['--browser', host.browser] : []), '--mcp-port', String(17801 + n)]), '--campaign', id, '--shard', `${n + 1}/${HOSTS.length}`, '--limit', '500', '--budget', o.budget];
   const facts = join(CFG, `facts-${id}.json`);
   if (existsSync(facts)) args.push('--facts', facts);
   return new Promise((resolve) => {

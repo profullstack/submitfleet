@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Mailer } from './mail.js';
-import { clientIp, mountWeb, resolveActor, sameOrigin, WEB_ROOT } from './web.js';
+import { requestOrigin, clientIp, mountWeb, resolveActor, sameOrigin, WEB_ROOT } from './web.js';
 import { allow } from './auth.js';
 import { buildMcpServer } from './mcp.js';
 import { createCrawlGate, type CrawlGate } from './crawl-gate.js';
@@ -19,6 +19,8 @@ import { webhooksApi } from '@profullstack/webhooks';
 type Env = { Variables: { actor: Actor } };
 
 const STATUS: Record<string, number> = {
+  payment_required: 402,
+  billing_unavailable: 503,
   not_found: 404,
   owner_required: 403,
   unauthorized: 401,
@@ -131,6 +133,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     const ready = checks.find((x) => x.check === 'database')?.ok === true;
     return c.json({ ready, checks }, ready ? 200 : 503);
   });
+  // CoinPay tells us about payments here; the signature is over the raw body.
+  app.post('/hooks/coinpay', async (c) => c.json(await fleet.billing.webhook(await c.req.text(), c.req.header('x-coinpay-signature'))));
   // The house npm-CLI installer (w3bs.org template): brings its own Node when the machine has none.
   const installSh = readFileSync(join(WEB_ROOT, 'install.sh'), 'utf8');
   app.get('/install.sh', (c) => c.body(installSh, 200, { 'content-type': 'text/x-shellscript; charset=utf-8', 'cache-control': 'no-cache' }));
@@ -189,7 +193,12 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
       throw new SubmitFleetError('rate_limited', 'too many attempts; wait a few minutes');
     }
   };
-  api.get('/plan', async (c) => c.json(await fleet.rewards.plan((await person(c)).id)));
+  api.get('/plan', async (c) => c.json({ ...(await fleet.rewards.plan((await person(c)).id)), ...(await fleet.billing.status(A(c).workspaceId)) }));
+  api.post('/billing/checkout', async (c) => {
+    const u = await person(c);
+    throttle(c, 'checkout', 10, 10);
+    return c.json(await fleet.billing.checkout(u, opts.publicOrigin ?? requestOrigin(c)));
+  });
   api.post('/credits/redeem', async (c) => {
     const u = await person(c);
     throttle(c, 'redeem', 10, 10);

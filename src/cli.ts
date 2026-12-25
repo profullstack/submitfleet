@@ -69,6 +69,7 @@ Campaigns
 
 Plan, codes and invites (signed in)
   plan                                   your plan and Pro days
+  upgrade                                a payment link for Pro (any coin or PayPal)
   redeem CODE                            redeem a credit code for Pro days
   invites [list] | invites create [--note TEXT] | invites accept CODE
 
@@ -652,6 +653,8 @@ async function runRemote(cmd: string, sub: string | undefined, arg: string | und
         return show(await remote('GET', '/human-queue'));
       case 'plan':
         return show(await remote('GET', '/plan'));
+      case 'upgrade':
+        return show(await remote('POST', '/billing/checkout', {}));
       case 'redeem':
         if (!sub) return null;
         return show(await remote('POST', '/credits/redeem', { code: sub }));

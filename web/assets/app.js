@@ -38,9 +38,19 @@ async function api(path, opts = {}) {
   }
   const type = res.headers.get('content-type') || '';
   const data = type.includes('json') ? await res.json() : await res.text();
-  if (!res.ok) throw new Error((data && (data.message || data.error)) || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error((data && (data.message || data.error)) || `HTTP ${res.status}`), { code: data && data.error });
   return data;
 }
+async function upgrade(btn) {
+  btn.disabled = true;
+  try {
+    location.assign((await post('/billing/checkout')).url);
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message);
+  }
+}
+const upgradeButton = (label) => h('button', { class: 'btn primary', type: 'button', onclick: (e) => upgrade(e.currentTarget) }, label);
 const post = (p, body) => api(p, { method: 'POST', body: JSON.stringify(body ?? {}) });
 
 async function copy(text, label = 'Copied') {
@@ -560,7 +570,8 @@ async function campaignPage(id) {
         h('div', {}, kit.fields.map((f) => h('div', { class: 'field-row' }, h('div', { class: 'k' }, f.label, f.max ? h('span', { class: 'muted' }, ` (≤${f.max})`) : null), h('div', { class: 'v' }, f.value),
           h('button', { class: 'btn sm', type: 'button', onclick: () => copy(f.value, `${f.label} copied`) }, 'Copy')))),
         actions);
-    }).catch((e) => box.replaceChildren(h('div', { class: 'notice bad' }, e.message)));
+    }).catch((e) => box.replaceChildren(h('div', { class: `notice ${e.code === 'payment_required' ? 'info' : 'bad'}` }, e.message),
+      ...(e.code === 'payment_required' ? [h('div', { class: 'btn-row' }, upgradeButton('Get Pro'), link('/app/settings', 'Have a code?'))] : [])));
     return box;
   };
   const exportBtn = (fmtName, label) => h('button', { class: 'btn sm', type: 'button', onclick: async () => {
@@ -807,11 +818,19 @@ async function webhooksCard() {
 const longDate = (iso) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 async function planCard() {
   const plan = await api('/plan');
+  const paid = new URLSearchParams(location.search).has('paid');
   const status = h('div', {});
   const paint = (p) => status.replaceChildren(p.pro_active
     ? h('p', {}, h('span', { class: 'pill green' }, 'Pro'), ` until ${longDate(p.pro_until)} (${p.days_left} ${p.days_left === 1 ? 'day' : 'days'} left)`)
     : h('p', {}, h('span', { class: 'pill' }, 'Free'), p.pro_until ? ` Pro ended ${longDate(p.pro_until)}.` : ''));
   paint(plan);
+  const buy = plan.billing
+    ? h('div', { class: 'stack' },
+        paid && !plan.pro_active ? h('div', { class: 'notice info' }, 'Thanks. Pro starts as soon as the payment confirms, usually within a few minutes. Reload to check.') : null,
+        h('p', {}, h('b', {}, `Pro: $${plan.price_usd} for ${plan.price_days} days. `), 'Every submission prepared, for all your products. It does not renew by itself.'),
+        plan.pro_active ? null : h('p', { class: 'muted small' }, `${plan.free_left} of ${plan.free_submissions} free submissions left.`),
+        h('div', { class: 'btn-row' }, upgradeButton(plan.pro_active ? `Add ${plan.price_days} days` : 'Get Pro'), h('span', { class: 'muted small' }, 'Any coin or PayPal, through CoinPay.')))
+    : null;
   const input = h('input', { type: 'text', name: 'code', placeholder: 'SF-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: 'false', maxlength: 64 });
   const msg = h('div', { role: 'status', 'aria-live': 'polite' });
   const form = h('form', { class: 'btn-row' }, input, h('button', { class: 'btn primary', type: 'submit' }, 'Redeem'));
@@ -827,7 +846,7 @@ async function planCard() {
       msg.replaceChildren(h('div', { class: 'notice bad' }, err.message));
     }
   });
-  return h('div', { class: 'card stack' }, status,
+  return h('div', { class: 'card stack' }, status, buy,
     h('label', { class: 'small' }, h('b', {}, 'Have a code?'), ' Enter it here. Codes are case-insensitive; dashes and spaces are optional.'),
     form, msg,
     h('p', { class: 'muted small' }, 'Invite friends for more: ', link('/app/invites', 'your invites')));
