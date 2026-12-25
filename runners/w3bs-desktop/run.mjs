@@ -104,10 +104,20 @@ function markCredsUsed(slug, used) {
 }
 
 async function api(method, path, body) {
-  const r = await fetch(BASE + path, { method, headers: { authorization: `Bearer ${SF_KEY}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`${path}: ${j.message || j.error || r.status}`);
-  return j;
+  // SubmitFleet is away for a few seconds during a deploy; a campaign should not end over it.
+  for (let i = 0; ; i++) {
+    let r = null, why = '';
+    try {
+      r = await fetch(BASE + path, { method, headers: { authorization: `Bearer ${SF_KEY}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    } catch (e) { why = e.message; }
+    if (r && r.status < 500) {
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`${path}: ${j.message || j.error || r.status}`);
+      return j;
+    }
+    if (i >= 8) throw new Error(`${path}: ${r?.status ?? why}`);
+    await new Promise((res) => setTimeout(res, Math.min(30_000, 2000 * 2 ** i)));
+  }
 }
 
 // A shard started later than the others does not split the queue the same way, so splitting alone

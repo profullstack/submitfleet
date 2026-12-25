@@ -14,11 +14,14 @@ const lane = process.argv[2] ?? '1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (;;) {
   const ids = readFileSync(join(CFG, 'lanes.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => /^cmp_[\w-]+$/.test(l));
+  let again = false;
   for (const id of ids) {
     const facts = join(CFG, `facts-${id}.json`);
     const args = [join(HERE, 'run.mjs'), '--tron', `lane${lane}`, '--campaign', id, '--limit', '1000', '--budget', process.env.SF_LANE_BUDGET ?? '100', ...(existsSync(facts) ? ['--facts', facts] : [])];
-    await new Promise((r) => spawn(process.execPath, args, { stdio: 'inherit' }).on('exit', r));
+    const code = await new Promise((r) => spawn(process.execPath, args, { stdio: 'inherit' }).on('exit', r));
     await sleep(20_000);
+    // It broke off: the campaign is not done, so start again from the top of the list, not with the next one.
+    if (code !== 0) { again = true; break; }
   }
-  await sleep(10 * 60_000);
+  await sleep(again ? 60_000 : 10 * 60_000);
 }
