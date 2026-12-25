@@ -24,6 +24,8 @@ export interface BillingConfig {
   priceUsd: number;
   days: number;
   freeSubmissions: number;
+  /** User ids that run this server: everything, without paying and without limits. */
+  admins?: string[];
   /** The hosted checkout, replaceable in tests. */
   checkout?: (o: Parameters<CoinPay['createCheckoutSession']>[0]) => Promise<{ url: string }>;
 }
@@ -35,6 +37,7 @@ export function billingFromEnv(env: NodeJS.ProcessEnv = process.env): BillingCon
     priceUsd: num(env.SUBMITFLEET_PRO_USD, 19) || 19,
     days: Math.floor(num(env.SUBMITFLEET_PRO_DAYS, 30)) || 30,
     freeSubmissions: Math.floor(num(env.SUBMITFLEET_FREE_SUBMISSIONS, 10)),
+    admins: (env.SUBMITFLEET_ADMIN_USERS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }
 
@@ -52,7 +55,16 @@ export class Billing {
   }
 
   /** A workspace is Pro while anyone in it is. */
+  /** An admin's own workspace. One they were only invited to is its owner's to pay for. */
+  async isAdmin(workspaceId: string): Promise<boolean> {
+    const ids = this.config.admins ?? [];
+    if (!ids.length) return false;
+    const owners = await all<{ user_id: string }>(this.db, "SELECT user_id FROM memberships WHERE workspace_id = ? AND role = 'owner'", workspaceId);
+    return owners.some((o) => ids.includes(o.user_id));
+  }
+
   async isPro(workspaceId: string): Promise<boolean> {
+    if (await this.isAdmin(workspaceId)) return true;
     return Boolean(
       await one(this.db, 'SELECT 1 AS x FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND u.pro_until > ? LIMIT 1', workspaceId, new Date(this.now()).toISOString()),
     );
@@ -65,6 +77,7 @@ export class Billing {
     const { priceUsd, days, freeSubmissions } = this.config;
     return {
       billing: this.enabled,
+      admin: await this.isAdmin(workspaceId),
       price_usd: priceUsd,
       price_days: days,
       free_submissions: freeSubmissions,

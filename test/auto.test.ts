@@ -125,4 +125,22 @@ describe('automatic submission', () => {
     expect(mails[0]!.html).toContain('&lt;b&gt;hi');
     expect((await worker('/mail', { to: 'go-x@in.submitfleet.com', from: 'x', subject: 's', text: 't' })).body.forwarded).toBe(false);
   });
+  it('an admin pays nothing and has no limit, in their own workspace only', async () => {
+    const a = await customer('a', 5, false);
+    const b = await customer('b', 1, false);
+    h.fleet.billing.config.admins = ['u_a'];
+    await run(h.fleet.db, "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES ('u_a', 'b', 'member', ?)", new Date().toISOString());
+    expect(await h.fleet.billing.status('a')).toMatchObject({ admin: true });
+    await h.fleet.auto.set(a, true, true);
+    for (let i = 0; i < 5; i++) await worker(`/runs/${(await claim()).run_id}/finish`, { status: 'failed' });
+    expect(await h.fleet.auto.status('a')).toMatchObject({ used: 5, unlimited: true, left: null });
+    await expect(h.fleet.auto.set(b, true, true)).rejects.toMatchObject({ code: 'payment_required' });
+  });
+  it('leaves alone a workspace another runner works', async () => {
+    const a = await customer('a', 1);
+    await h.fleet.auto.set(a, true, true);
+    h.fleet.auto.config.elsewhere = ['a'];
+    expect(await claim()).toBeNull();
+    expect((await h.fleet.auto.status('a')).elsewhere).toBe(true);
+  });
 });
