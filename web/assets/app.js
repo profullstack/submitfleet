@@ -334,6 +334,26 @@ async function newProduct() {
   return root;
 }
 
+async function listingsCard(id) {
+  const list = h('div', { class: 'list' });
+  const draw = async () => {
+    const rows = await api(`/products/${id}/listings`);
+    list.replaceChildren(...(rows.length ? rows.map((l) => h('div', { class: 'item' },
+      l.badge_url ? h('img', { src: l.badge_url, alt: '', height: 28, loading: 'lazy' }) : h('span'),
+      h('div', {}, h('div', { class: 'title' }, l.name), h('a', { class: 'sub', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, l.url)),
+      l.id.startsWith('lst_') ? h('button', { class: 'btn ghost sm', type: 'button', onclick: async () => { await api(`/products/${id}/listings/${l.id}`, { method: 'DELETE' }); draw(); } }, 'Remove') : h('span')))
+      : [h('div', { class: 'item' }, h('span'), h('div', { class: 'muted' }, 'None yet.'), h('span'))]));
+  };
+  const url = h('input', { type: 'url', required: true, placeholder: 'https://directory.com/product/your-id', 'aria-label': 'Listing address' });
+  const form = h('form', { class: 'btn-row' }, url, h('button', { class: 'btn', type: 'submit' }, 'Add listing'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await post(`/products/${id}/listings`, { url: url.value.trim() }); url.value = ''; await draw(); } catch (err) { toast(err.message); }
+  });
+  await draw();
+  return h('div', { class: 'card stack' }, h('p', { class: 'muted small' }, 'The page each directory gave this product. Its own site can show these as badges.'), list, form);
+}
+
 async function productPage(id) {
   const [p, campaigns] = await Promise.all([api(`/products/${id}`), api('/campaigns')]);
   const mine = campaigns.filter((c) => c.product_id === id);
@@ -380,6 +400,7 @@ async function productPage(id) {
     const statuses = await Promise.all(mine.map((c) => api(`/campaigns/${c.id}/status`)));
     root.append(h('div', { class: 'section-title' }, 'Campaigns'), campaignList(mine, statuses, [p]));
   }
+  root.append(h('div', { class: 'section-title', id: 'listings' }, 'Live listings'), await listingsCard(id));
   return root;
 }
 
