@@ -530,7 +530,7 @@ export class SubmitFleet {
 
   catalogStats = () => catalog.catalogStats(this.db, new Set(this.adapters.keys()));
 
-  /** Loads the bundled catalogs (awesome-submitlist CC0, startupsauce facts) and the reviewed seed records. Idempotent. */
+  /** Loads the bundled catalogs (awesome-submitlist CC0, startupsauce and launch-directories facts) and the reviewed seed records. Idempotent. */
   loadBundledCatalog = async () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'catalog');
     // Bundled lists, imported in order. A later list only adds domains the earlier ones lack (deduped when the
@@ -539,6 +539,7 @@ export class SubmitFleet {
     for (const [file, fallbackSource, fallbackLicense] of [
       ['submitlist.json', 'https://github.com/alvinunreal/awesome-submitlist', 'CC0-1.0'],
       ['startupsauce.json', 'https://www.startupsauce.com/', 'facts-only'],
+      ['launch-directories.json', 'https://stencilpad.com/', 'facts-only'],
     ] as const) {
       const list = JSON.parse(readFileSync(join(root, file), 'utf8')) as { destinations: catalog.SubmitlistRecord[]; source?: string; license?: string };
       const r = await catalog.importSubmitlist(this.db, list.destinations, list.source ?? fallbackSource, list.license ?? fallbackLicense);

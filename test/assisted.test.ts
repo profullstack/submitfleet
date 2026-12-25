@@ -24,7 +24,7 @@ describe('bundled catalog', () => {
   it('imports the curated catalog idempotently without enabling automation', async () => {
     h = await harness([fakeAdapter()]);
     const first = await h.fleet.loadBundledCatalog();
-    expect(first.created + first.updated).toBe(339 + 224);
+    expect(first.created + first.updated).toBe(339 + 224 + 442);
     const again = await h.fleet.loadBundledCatalog();
     expect(again.created).toBe(0);
     expect(again.updated).toBe(first.created + first.updated);
