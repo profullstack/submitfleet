@@ -19,6 +19,7 @@ import { loadSecretKey, newId, nowIso, SubmitFleetError } from './util.js';
 import { Worker } from './worker.js';
 import { LOCKED_MESSAGE, Vaults } from './vault.js';
 import { Rewards, rewardsDbPath } from './rewards.js';
+import { Billing, billingFromEnv, type BillingConfig } from './billing.js';
 import { dataDir } from './config.js';
 import * as ws from './workspaces.js';
 import type { Actor } from './workspaces.js';
@@ -39,6 +40,8 @@ export interface SubmitFleetConfig {
   publicOrigin?: string;
   /** Fetch used for owner-supplied URLs (autofill, logo import); must refuse private addresses. */
   publicFetch?: typeof fetch;
+  /** What is charged for; read from the environment when left out. */
+  billing?: BillingConfig;
   /** Customer webhook delivery: fetch and the URL guard (tests, self-hosts on a LAN). */
   webhooks?: { fetch?: typeof fetch; guard?: GuardOptions };
 }
@@ -146,6 +149,11 @@ export class SubmitFleet {
   private rewardsInstance: Rewards | null = null;
 
   /** Credit codes, the Pro plan and invites (opened on first use). */
+  private billingInstance?: Billing;
+  get billing(): Billing {
+    return (this.billingInstance ??= new Billing(this.db, () => this.rewards, this.config.billing ?? billingFromEnv(), this.now));
+  }
+
   get rewards(): Rewards {
     return (this.rewardsInstance ??= new Rewards(
       this.db,
@@ -277,6 +285,9 @@ export class SubmitFleet {
   approvalGrant = (a: Actor, id: string, scopeHash?: string) => campaigns.grantApproval(this.db, a, id, scopeHash);
   campaignRun = async (a: Actor, id: string) => {
     const before = (await campaigns.getCampaign(this.db, a.workspaceId, id)).status;
+    // The ones SubmitFleet files itself count like the ones it prepares.
+    const auto = await all<{ id: string }>(this.db, "SELECT id FROM intents WHERE campaign_id = ? AND workspace_id = ? AND mode = 'auto' AND submitted_at IS NULL", id, a.workspaceId);
+    if (before !== 'paused') await this.billing.open(a.workspaceId, auto.map((x) => x.id));
     const r = await campaigns.runCampaign(this.db, a, id);
     if (before === 'paused') await this.emitCampaign(a.workspaceId, id, 'campaign.resumed');
     else {
@@ -363,6 +374,8 @@ export class SubmitFleet {
   // ── Assisted submissions ──
   submissionKit = async (a: Actor, id: string) => {
     const i = await ledger.getIntent(this.db, a.workspaceId, id);
+    // What was already submitted can always be read back; preparing a new one is what is paid for.
+    if (i.state === 'needs_human') await this.billing.open(a.workspaceId, [i.id]);
     const product = await products.requireProduct(this.db, a.workspaceId, i.product_id);
     const d = await this.requireDestination(i.destination_id);
     const logo = product.logo_path ? `${this.config.publicOrigin ?? ''}/p/${product.id}/logo` : null;

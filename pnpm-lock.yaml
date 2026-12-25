@@ -20,9 +20,12 @@ importers:
       '@profullstack/affiliates':
         specifier: 0.3.0
         version: 0.3.0
+      '@profullstack/coinpay-onboard':
+        specifier: 0.5.1
+        version: 0.5.1
       '@profullstack/footer':
         specifier: latest
-        version: 0.7.2
+        version: 0.8.0
       '@profullstack/profile':
         specifier: 0.1.6
         version: 0.1.6(@libsql/client@0.18.0)
@@ -384,8 +387,13 @@ packages:
     engines: {node: '>=22.13'}
     hasBin: true
 
-  '@profullstack/footer@0.7.2':
-    resolution: {integrity: sha512-2Va4LEsVM7PJEGkiNaSn//Zbp3u/EP1jhJff0Q8WfhKZJieUxqXPZZGv0R3qQjy4qiFMNYQATuNXM4ZXNXsVpA==}
+  '@profullstack/coinpay-onboard@0.5.1':
+    resolution: {integrity: sha512-vuM/1vYvkXP2E/tBcTBZ8JY4K49qtSPPY1N9XRQvIlcy0Sezr+spOf6vYBkRPhasKcFqda44MRLgxPseG9Kvdg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  '@profullstack/footer@0.8.0':
+    resolution: {integrity: sha512-JiFrzmFu9pcapRnSi3012RscXN+Tg0jTiLx3GeEUkP1exMBDvtN5KnVVhgYGZ22O7tX67lBXzWRv1GCxu7QLzQ==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -1672,7 +1680,15 @@ snapshots:
     transitivePeerDependencies:
       - react
 
-  '@profullstack/footer@0.7.2': {}
+  '@profullstack/coinpay-onboard@0.5.1':
+    dependencies:
+      '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@cfworker/json-schema'
+      - supports-color
+
+  '@profullstack/footer@0.8.0': {}
 
   '@profullstack/keys@0.1.0': {}
 

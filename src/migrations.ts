@@ -429,4 +429,14 @@ CREATE INDEX invite_acceptances_inviter ON invite_acceptances (inviter_id, statu
   created_at TEXT NOT NULL
 )`,
   },
+  {
+    // What a workspace has opened on the free allowance (src/billing.ts).
+    version: 7,
+    sql: `CREATE TABLE opened_submissions (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  intent_id TEXT NOT NULL,
+  opened_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, intent_id)
+)`,
+  },
 ];
