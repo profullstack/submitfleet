@@ -16,7 +16,7 @@
 // need a password typed, and facts not in the kit.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -284,7 +284,7 @@ Wait 20-30 seconds and run it again if nothing has arrived yet (up to 6 tries). 
 ${creds.used
     ? `An older run made this account. If its password is rejected, use the site's "forgot password" for ${creds.email}, get the reset link with the inbox tool, set the password to exactly the one above, then sign in.`
     : `If an account already exists for that email or username and this password is rejected, STOP (needs_human, "account_exists"). It belongs to someone: never reset its password.`}
-"Continue with Google/GitHub" is allowed ONLY if Chrome is already signed in there and no password has to be typed; otherwise use email sign-up. If email sign-up is not offered at all, STOP (needs_human, "sso_only").`
+"Continue with Google/GitHub" is allowed ONLY if Chrome is already signed in there and no password has to be typed; otherwise use email sign-up. If email sign-up is not offered at all, STOP at once (needs_human, "sso_only").`
     : `If submitting requires creating an account or signing in, STOP (needs_human, "account_required").`;
   return `You are submitting a product listing to the directory "${d.name}" on ${OS === 'tron' ? 'the web, in a browser of its own' : OS === 'vnc' ? 'a rented desktop, using the desktop tools' : "the user's desktop, using the w3bs-desktop tools"}.
 
@@ -388,6 +388,26 @@ const RETRY = (o.retry ?? '').split(',').map((x) => x.trim().toLowerCase()).filt
 const retryable = (a) => RETRY.length > 0 && ['needs_human', 'failed'].includes(a.outcome) && !(a.retried_at && Date.parse(a.retried_at) >= START) && RETRY.some((r) => `${a.reason} ${a.notes}`.toLowerCase().includes(r));
 // Return visits for badges: once the directory's badge has had time to appear on the site, press verify.
 // Runs from before the badge tool only said that a badge was wanted; those are visited once more too.
+// What a directory is like does not depend on the product: one that let another campaign no further than a
+// Google sign-in, a CAPTCHA or a price is not opened again for this one. Google and GitHub accounts are
+// not made for the runner, so sites that take nothing else are skipped for good.
+const dead = (a) => {
+  const r = (a.reason ?? '').toLowerCase();
+  if (a.outcome === 'needs_human' && /sso/.test(r)) return ['skipped', 'only signs in with Google or GitHub'];
+  if (a.outcome === 'needs_human' && /captcha|turnstile/.test(r)) return ['needs_human', 'captcha'];
+  if (a.outcome === 'skipped' && /only paid|paid only|no free (option|submission|listing|plan)|every .*paid|no longer (exists|accepts|has)|no (product )?(submission|listing) form/.test(r)) return ['skipped', a.reason];
+  return null;
+};
+const known = new Map();
+for (const f of readdirSync(DIR).filter((x) => /^state-cmp_[\w-]+\.json$/.test(x))) {
+  try {
+    for (const a of Object.values(JSON.parse(readFileSync(join(DIR, f), 'utf8')).attempted)) {
+      if (a.outcome === 'submitted') known.set(a.destination, null); // it works for someone
+      else if (!known.has(a.destination) && Date.now() - Date.parse(a.at) < 60 * 86_400_000) { const d = dead(a); if (d) known.set(a.destination, d); }
+    }
+  } catch { /* being written: only costs a visit */ }
+}
+
 const BADGE_WAIT = 40 * 60_000;
 const wantsBadge = (a) => /badge|backlink/i.test(`${a.reason ?? ''} ${a.notes ?? ''}`) && !/badge_verified|badge (was )?verified|verified the (existing )?|backlink (was )?verified|is live/i.test(`${a.reason ?? ''} ${a.notes ?? ''}`);
 const returnVisit = (a, i) => {
@@ -421,6 +441,14 @@ for (const item of queue) {
   if (COMMUNITY.test(new URL(kit.destination.submit_url).hostname)) {
     record(item.id, { at: new Date().toISOString(), destination: item.destination, host: 'none', outcome: 'needs_human', reason: 'community: post it by hand', cost: 0 }, 0);
     log(`  left for a person: ${kit.destination.name} is a community`);
+    continue;
+  }
+  const verdict = pass ? null : known.get(item.destination);
+  if (verdict && !(prev && retryable(prev))) {
+    const [outcome, reason] = verdict;
+    record(item.id, { at: new Date().toISOString(), destination: item.destination, host: 'none', outcome, reason: `${reason} (known)`, cost: 0 }, 0);
+    if (outcome === 'skipped') await api('POST', `/submissions/${item.id}/mark`, { action: 'skipped', note: reason }).catch((e) => log('  mark failed:', e.message));
+    log(`  ${outcome}, not opened: ${reason}`);
     continue;
   }
   if (!claim(item.id)) continue; // another desktop is on it
