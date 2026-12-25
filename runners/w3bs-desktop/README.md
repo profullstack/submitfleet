@@ -35,7 +35,7 @@ needs its AppArmor profile (`install.sh | sh -s -- ensure-engine`).
 
 The agent reads strangers' pages next to our keys, so it gets the browser tools and the inbox command only,
 no script, screenshot or file tools, none of the owner's Claude settings, and an empty folder. Uploads are
-held to `~/submitfleet-runner/logos/<product>.png` by `upload-guard.mjs`.
+held to `~/submitfleet-runner/logos/` (`<product>.png`, `<product>-screenshot.png`) by `upload-guard.mjs`.
 
 `lanes.mjs` works the campaigns in `~/.config/submitfleet-runner/lanes.txt`, in order, for good:
 
