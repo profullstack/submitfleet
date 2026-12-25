@@ -29,6 +29,7 @@ const { values: o } = parseArgs({
     campaign: { type: 'string' },
     host: { type: 'string' },
     vnc: { type: 'string' },
+    tron: { type: 'string' }, // a TronBrowser session name on this machine (tron agent): no desktop at all
     name: { type: 'string', default: 'c0mpute' },
     'mcp-port': { type: 'string', default: '17801' },
     'desktop-agent': { type: 'string', default: 'submitfleet' },
@@ -64,7 +65,7 @@ const [shardI, shardN] = o.shard.split('/').map(Number);
 const STATE = join(DIR, `state-${o.campaign ?? 'login'}.json`);
 const REPORT = join(DIR, `report-${o.campaign ?? 'login'}.jsonl`);
 const CREDS = join(CFG, 'credentials.json');
-const where = o.vnc ? `rented desktop (${o.name})` : o.host ? `w3bs desktop on ${o.host}` : 'w3bs desktop container';
+const where = o.tron ? `TronBrowser (${o.tron})` : o.vnc ? `rented desktop (${o.name})` : o.host ? `w3bs desktop on ${o.host}` : 'w3bs desktop container';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // Shards share one state file, so re-read it before each write rather than trusting memory.
@@ -127,7 +128,8 @@ const dxPath = join(HERE, 'dx');
 const dx = (args, detach = false) => execFileSync(dxPath, args, { env: { ...process.env, ...(detach ? { DX_DETACH: '1' } : {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 let screen = null;
 const vnc = async () => (screen && !screen.closed ? screen : (screen = await Vnc.open({ port: Number(o.vnc), password: process.env.VNC_PASSWORD })));
-const OS = o.vnc ? 'vnc' : o.host ? sh('uname -s').trim() : 'container';
+const tron = (...args) => execFileSync('tron', ['agent', '--session', o.tron, ...args], { encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] });
+const OS = o.tron ? 'tron' : o.vnc ? 'vnc' : o.host ? sh('uname -s').trim() : 'container';
 // A Linux session's environment, for commands started over ssh into the logged-in desktop.
 const LINUX_ENV = 'export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus;';
 const W3 = '$HOME/.local/bin/w3bs-desktop';
@@ -137,6 +139,12 @@ const CHROME_FLAGS = '--remote-debugging-address=127.0.0.1 --remote-debugging-po
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 async function openBrowser(url) {
+  if (OS === 'tron') {
+    // A new browser for every directory: no dialog, cookie or tab of the last one is left.
+    try { tron('close'); } catch { /* none open */ }
+    try { tron('goto', url); } catch (e) { log(`  first load: ${String(e.stderr ?? e.message).trim().split('\n')[0].slice(0, 160)}`); }
+    return;
+  }
   if (OS === 'vnc') {
     // Chrome is open already (rented.mjs). A new tab, then the old one is closed: no dialog of the last site is left in the way.
     const v = await vnc();
@@ -168,6 +176,7 @@ async function openBrowser(url) {
 
 async function screenshot(file) {
   try {
+    if (OS === 'tron') { tron('screenshot', file); return file; }
     if (OS === 'vnc') {
       writeFileSync(file, await (await vnc()).screenshot());
       return file;
@@ -191,6 +200,11 @@ async function screenshot(file) {
 // small local proxy in front of the tunnel rewrites Host; that lets several hosts run side by side.
 let tunnel = null;
 async function mcpConfig() {
+  if (OS === 'tron') {
+    const f = join(CFG, `mcp-tron-${o.tron}.json`);
+    writeFileSync(f, JSON.stringify({ mcpServers: { tron: { type: 'stdio', command: 'tron', args: ['agent', '--session', o.tron, '--content-boundaries', 'mcp'] } } }), { mode: 0o600 });
+    return f;
+  }
   if (OS === 'vnc') {
     const { url, token } = await mcpHttp(vnc);
     const f = join(CFG, `mcp-${o.name}-${process.pid}.json`);
@@ -229,6 +243,8 @@ const EXTRA = o.facts ? Object.entries(JSON.parse(readFileSync(o.facts, 'utf8'))
 
 const HOST_HOWTO = `First call desktop_status, then task_begin. Prefer the browser_* tools (Chrome's DevTools is on 127.0.0.1:9222): read the page as text, click and fill fields through them; fall back to desktop_screenshot / mouse_* / keyboard_* naming the Chrome window when they cannot reach something. Observe again after each step. End with task_end.
 On macOS, Chrome password fields turn on Secure Keyboard Entry, which blocks OS keystrokes: fill passwords through the browser tools. Dismiss notification banners that cover the page.`;
+const TRON_HOWTO = `Use only the browser_* tools (TronBrowser); the page is already open. browser_snapshot with interactive true lists what can be acted on, each with a ref such as @e3; act by ref with browser_fill, browser_click, browser_select, browser_check. Refs belong to one page: snapshot again after it changes. Use browser_goto for another address and browser_wait for something slow. If a click is covered, close the cookie banner or dialog in front first (reject optional cookies). Before you submit, snapshot the form and check that each field holds what you meant.
+Where a logo or icon file must be uploaded, use browser_upload with exactly ${join(DIR, 'logos')}/<product>.png, where <product> is the product name in lower case. No other file can be uploaded.`;
 const VNC_HOWTO = `Call screenshot first. You see and use the desktop only through the desktop tools: click and fill by the pixel coordinates of the latest screenshot; click, fill, key and scroll return the new screen. Use open_url to go to another address. Never open a terminal, the desktop's menus or another program.
 The connection is slow: if a page looks half loaded, call wait. After filling fields, check on the screen that each holds exactly what you meant, and scroll to see the whole form before you submit. Only plain keyboard characters can be typed. Dismiss cookie banners that cover the page (reject optional cookies when offered).`;
 
@@ -249,10 +265,10 @@ ${creds.used
     : `If an account already exists for that email or username and this password is rejected, STOP (needs_human, "account_exists"). It belongs to someone: never reset its password.`}
 "Continue with Google/GitHub" is allowed ONLY if Chrome is already signed in there and no password has to be typed; otherwise use email sign-up. If email sign-up is not offered at all, STOP (needs_human, "sso_only").`
     : `If submitting requires creating an account or signing in, STOP (needs_human, "account_required").`;
-  return `You are submitting a product listing to the directory "${d.name}" on ${OS === 'vnc' ? 'a rented desktop, using the desktop tools' : "the user's desktop, using the w3bs-desktop tools"}.
+  return `You are submitting a product listing to the directory "${d.name}" on ${OS === 'tron' ? 'the web, in a browser of its own' : OS === 'vnc' ? 'a rented desktop, using the desktop tools' : "the user's desktop, using the w3bs-desktop tools"}.
 
 Google Chrome is already open (maximized) on the submission page: ${d.submit_url}
-${OS === 'vnc' ? VNC_HOWTO : HOST_HOWTO}
+${OS === 'tron' ? TRON_HOWTO : OS === 'vnc' ? VNC_HOWTO : HOST_HOWTO}
 
 Approved facts. Never invent or guess a fact (numbers, prices, customers, dates, people, awards):
 ${fields}
@@ -279,9 +295,22 @@ function runAgent(text, mcp) {
   return new Promise((resolve) => {
     const allowed = [OS === 'vnc' ? 'mcp__desktop__*' : 'mcp__w3bs-desktop__*', `Bash(node ${INBOX}:*)`];
     const args = ['-p', text, '--mcp-config', mcp, '--strict-mcp-config', '--allowedTools', ...allowed, '--model', o.model, '--max-turns', '120', '--output-format', 'json'];
+    let cwd = CFG;
+    if (OS === 'tron') {
+      // The agent reads strangers' pages on a machine with our keys on it. Of Claude Code's own tools it
+      // gets Bash for the inbox command alone, none of the owner's settings, and an empty folder; the
+      // browser tools that run scripts or touch files are off, and upload is held to the logos folder.
+      const T = 'mcp__tron__browser_';
+      const hook = `node ${join(HERE, 'upload-guard.mjs')} ${join(DIR, 'logos')}`;
+      args.splice(args.indexOf('--allowedTools') + 1, allowed.length, 'mcp__tron__*', allowed[1]);
+      args.push('--disallowedTools', `${T}eval`, `${T}batch`, `${T}screenshot`, '--tools', 'Bash', '--setting-sources', '', '--permission-mode', 'default',
+        '--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: `${T}upload`, hooks: [{ type: 'command', command: hook }] }] } }));
+      cwd = join(DIR, 'empty');
+      mkdirSync(cwd, { recursive: true });
+    }
     const env = { ...process.env, SF_INBOX_ACCOUNT: process.env.SF_INBOX_ACCOUNT ?? ACCOUNT_USER };
     if (ANTHROPIC) env.ANTHROPIC_API_KEY = ANTHROPIC;
-    const p = spawn(process.env.CLAUDE_BIN ?? 'claude', args, { cwd: CFG, env });
+    const p = spawn(process.env.CLAUDE_BIN ?? 'claude', args, { cwd, env, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     const t = setTimeout(() => p.kill('SIGTERM'), 20 * 60_000);
@@ -371,7 +400,7 @@ for (const item of queue) {
   }
   if (creds) markCredsUsed(item.destination, Boolean(result.account_created));
   const shot = await screenshot(join(EVID, `${item.id}.png`));
-  const entry = { at: new Date().toISOString(), ...(prev ? { retried_at: new Date().toISOString(), previous: prev.reason } : {}), destination: item.destination, host: o.vnc ? o.name : o.host ?? 'container', ...result, cost, turns, evidence: shot };
+  const entry = { at: new Date().toISOString(), ...(prev ? { retried_at: new Date().toISOString(), previous: prev.reason } : {}), destination: item.destination, host: o.tron ? `tron:${o.tron}` : o.vnc ? o.name : o.host ?? 'container', ...result, cost, turns, evidence: shot };
   const s = record(item.id, entry, cost);
   appendFileSync(REPORT, JSON.stringify({ id: item.id, ...entry }) + '\n');
   const note = `automated (${where}): ${result.reason || ''}${result.notes ? ` | ${result.notes}` : ''}`.slice(0, 1900);
@@ -387,3 +416,4 @@ const count = (k) => all.filter((a) => a.outcome === k).length;
 log(`done: submitted ${count('submitted')}, needs a person ${count('needs_human')}, skipped ${count('skipped')}, failed ${count('failed')}; spent $${(loadState().spent ?? 0).toFixed(2)}`);
 tunnel?.kill();
 screen?.close();
+if (OS === 'tron') { try { tron('close'); } catch { /* closed */ } }
