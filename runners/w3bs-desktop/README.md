@@ -26,6 +26,25 @@ as needs-a-person, with the reason in `report-<campaign>.jsonl`.
 Several desktops can share one campaign: run one runner per host with `--shard 1/3`, `2/3`, `3/3`
 and a distinct `--mcp-port`; they share the state file and skip what another took.
 
+## TronBrowser lanes (the default way to run)
+
+`--tron <session>` needs no desktop: the agent fills forms with `tron agent mcp` in a TronBrowser of its own
+on this machine, reading the page rather than a picture of it. Measured 2026-12-25: about 70 seconds and
+$0.16 a directory, against $0.30 to $0.45 on a desktop. On Ubuntu run `tron agent doctor` first; the engine
+needs its AppArmor profile (`install.sh | sh -s -- ensure-engine`).
+
+The agent reads strangers' pages next to our keys, so it gets the browser tools and the inbox command only,
+no script, screenshot or file tools, none of the owner's Claude settings, and an empty folder. Uploads are
+held to `~/submitfleet-runner/logos/<product>.png` by `upload-guard.mjs`.
+
+`lanes.mjs` works the campaigns in `~/.config/submitfleet-runner/lanes.txt`, in order, for good:
+
+```sh
+cp *.mjs ~/submitfleet-runner/tron/ && cp submitfleet-lane@.service ~/.config/systemd/user/
+systemctl --user enable --now submitfleet-lane@1 submitfleet-lane@2 submitfleet-lane@3
+tail -f ~/submitfleet-runner/lane-*.log
+```
+
 ## Setup
 
 ```sh
