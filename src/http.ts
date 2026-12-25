@@ -374,6 +374,10 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
 
   api.get('/human-queue', async (c) => c.json(await fleet.humanQueue(A(c))));
   api.get('/submissions/:id', async (c) => c.json(await fleet.submissionGet(A(c), c.req.param('id'))));
+  api.post('/submissions/:id/badge', async (c) => {
+    const b = await body(c, z.object({ html: z.string().min(10).max(5000) }));
+    return c.json(await fleet.badgeAdd(A(c), c.req.param('id'), b.html), 201);
+  });
   api.post('/submissions/:id/reconcile', async (c) => c.json({ state: await fleet.submissionReconcile(A(c), c.req.param('id')) }));
   api.post('/submissions/:id/requeue', async (c) => c.json({ requeued: await fleet.submissionRequeue(A(c), c.req.param('id')) }));
   api.post('/submissions/:id/update', async (c) => c.json(await fleet.submissionUpdate(A(c), c.req.param('id')), 409));

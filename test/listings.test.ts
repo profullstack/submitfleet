@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/http.js';
+import { parseBadge } from '../src/listings.js';
 import { harness, type Harness } from './helpers.js';
 
 process.env.PROFULLSTACK_FOOTER_OFFLINE ??= '1';
@@ -43,5 +44,18 @@ describe('listings', () => {
     await open(false);
     await h.fleet.listingAdd(h.owner, id, { url: 'https://93.184.215.14/product/acme' });
     expect(await badges('acme.test')).toEqual([]);
+  });
+  it('takes a directory\'s badge code, and only what belongs to that directory', () => {
+    expect(parseBadge(`<a href="https://launchpanda.dev/launches/acme?ref=b&amp;x=1" target="_blank" rel="noopener" data-lp-badge="acme" onclick="x()"><img src='https://cdn.launchpanda.dev/b.svg' alt="x" width=200></a>`, 'www.launchpanda.dev'))
+      .toEqual({ url: 'https://launchpanda.dev/launches/acme?ref=b&x=1', badge_url: 'https://cdn.launchpanda.dev/b.svg', attrs: { 'data-lp-badge': 'acme' } });
+    expect(parseBadge('<a href="https://d.dev/"><img src="/badge.svg"></a>', 'd.dev').badge_url).toBe('https://d.dev/badge.svg');
+    for (const bad of [
+      '<a href="https://casino.example/"><img src="https://d.dev/b.svg"></a>',
+      '<a href="https://d.dev/"><img src="https://evil.example/b.svg"></a>',
+      '<a href="https://notd.dev/"><img src="https://d.dev/b.svg"></a>',
+      '<a href="javascript:alert(1)"><img src="https://d.dev/b.svg"></a>',
+      '<a href="http://d.dev/"><img src="https://d.dev/b.svg"></a>',
+      '<script src="https://d.dev/x.js"></script>',
+    ]) expect(() => parseBadge(bad, 'd.dev'), bad).toThrow();
   });
 });

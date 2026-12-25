@@ -17,6 +17,8 @@ export interface Listing {
   name: string;
   url: string;
   badge_url: string | null;
+  /** The data attributes of the directory's embed code. Set (even if empty) means: print the link exactly as it is. */
+  attrs?: Record<string, string>;
 }
 /** Undefined is the guarded fetch, which refuses private addresses. */
 type Fetch = typeof fetch | undefined;
@@ -60,8 +62,48 @@ export async function removeListing(db: Db, workspaceId: string, productId: stri
 }
 
 /** The saved ones, then submissions confirmed live that are not saved by hand. */
+/** Same registrable site, near enough: launchpanda.dev and www.launchpanda.dev and cdn.launchpanda.dev. */
+const sameSite = (host: string, domain: string) => bare(host) === domain || bare(host).endsWith(`.${domain}`);
+
+/**
+ * Reads the badge code a directory hands out: one link around one image. It comes from a stranger's page
+ * and ends up on our home pages, so nothing of it is kept but a link and an image on that directory's own
+ * domain and plain data-* attributes.
+ */
+export function parseBadge(html: string, domain: string): { url: string; badge_url: string; attrs: Record<string, string> } {
+  const refuse = (why: string): never => { throw new SubmitFleetError('invalid_request', `badge code: ${why}`); };
+  const d = bare(domain);
+  const a = /<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(html) ?? refuse('no link in it');
+  const img = /<img\b([^>]*)>/i.exec(a[2]!) ?? refuse('no image inside the link');
+  const attr = (tag: string, name: string) => {
+    const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+    return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').replace(/&amp;/g, '&').trim();
+  };
+  const url = https(attr(a[1]!, 'href'), 'the badge link');
+  const src = https(new URL(attr(img[1]!, 'src') || 'x:', url).href, 'the badge image');
+  if (!sameSite(url.hostname, d)) refuse(`it links to ${url.hostname}, not ${d}`);
+  if (!sameSite(src.hostname, d)) refuse(`its image is on ${src.hostname}, not ${d}`);
+  const attrs: Record<string, string> = {};
+  for (const m of a[1]!.matchAll(/\s(data-[a-z0-9-]{1,40})(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/gi)) {
+    const v = m[2] ?? m[3] ?? '';
+    if (/^[\w .:/-]{0,100}$/.test(v) && Object.keys(attrs).length < 5 && !/^data-pfs/i.test(m[1]!)) attrs[m[1]!.toLowerCase()] = v;
+  }
+  return { url: url.href, badge_url: src.href, attrs };
+}
+
+export async function addBadge(db: Db, workspaceId: string, productId: string, destinationSlug: string, html: string): Promise<Listing> {
+  const d = await one<{ name: string; canonical_domain: string; submission_url: string | null }>(db, 'SELECT name, canonical_domain, submission_url FROM destinations WHERE slug = ?', destinationSlug);
+  if (!d) throw new SubmitFleetError('not_found', 'destination');
+  const b = parseBadge(html.slice(0, 5000), d.canonical_domain);
+  const directory = bare(d.canonical_domain);
+  await run(db, `INSERT INTO product_listings (id, workspace_id, product_id, directory, name, url, badge_url, attrs_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (product_id, directory) DO UPDATE SET url = excluded.url, badge_url = excluded.badge_url, attrs_json = excluded.attrs_json`,
+    newId('lst'), workspaceId, productId, directory, d.name, b.url, b.badge_url, JSON.stringify(b.attrs), nowIso());
+  return (await productListings(db, productId)).find((l) => l.directory === directory)!;
+}
+
 export async function productListings(db: Db, productId: string): Promise<Listing[]> {
-  const saved = await all<Listing>(db, 'SELECT id, directory, name, url, badge_url FROM product_listings WHERE product_id = ? ORDER BY name', productId);
+  const saved = (await all<Listing & { attrs_json: string | null }>(db, 'SELECT id, directory, name, url, badge_url, attrs_json FROM product_listings WHERE product_id = ? ORDER BY name', productId)).map(({ attrs_json, ...l }) => ({ ...l, ...(attrs_json ? { attrs: JSON.parse(attrs_json) as Record<string, string> } : {}) }) as Listing);
   const seen = new Set(saved.map((l) => l.directory));
   const live = await all<{ id: string; name: string; url: string }>(db, "SELECT i.id, d.name, i.listing_url AS url FROM intents i JOIN destinations d ON d.id = i.destination_id WHERE i.product_id = ? AND i.state = 'published_verified' AND i.listing_url LIKE 'https://%' ORDER BY d.name", productId);
   for (const l of live) {
