@@ -47,7 +47,7 @@ export function png(rgb, w, h) {
 }
 
 export class Vnc {
-  #sock; #buf = Buffer.alloc(0); #want = null; #dead = null; #pos = [0, 0]; #waiters = []; #updated = 0; #receiving = false;
+  #sock; #buf = Buffer.alloc(0); #want = null; #dead = null; #pos = [0, 0]; #waiters = []; #updated = 0; #receiving = false; #asked = false;
 
   static async open({ host = '127.0.0.1', port, password }) {
     const v = new Vnc();
@@ -104,8 +104,8 @@ export class Vnc {
     this.width = init.readUInt16BE(0);
     this.height = init.readUInt16BE(2);
     await this.#read(init.readUInt32BE(20));
-    // 32-bit BGRX, then raw rectangles only (+ desktop size changes).
-    this.#sock.write(Buffer.from([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]));
+    // 16-bit colour (half the bytes of 32, and text reads the same), raw rectangles only (+ size changes).
+    this.#sock.write(Buffer.from([0, 0, 0, 0, 16, 16, 0, 1, 0, 31, 0, 63, 0, 31, 11, 5, 0, 0, 0, 0]));
     const enc = Buffer.alloc(12);
     enc.set([2, 0, 0, 2]);
     enc.writeInt32BE(0, 4);
@@ -128,16 +128,21 @@ export class Vnc {
           const [x, y, w, h, e] = [r.readUInt16BE(0), r.readUInt16BE(2), r.readUInt16BE(4), r.readUInt16BE(6), r.readInt32BE(8)];
           if (e === -223) { this.width = w; this.height = h; this.fb = Buffer.alloc(w * h * 3); continue; }
           if (e !== 0) throw new Error(`unexpected screen encoding ${e}`);
-          const px = await this.#read(w * h * 4);
+          const px = await this.#read(w * h * 2);
           for (let row = 0; row < h; row++) {
-            let o = ((y + row) * this.width + x) * 3, s = row * w * 4;
-            for (let col = 0; col < w; col++, s += 4, o += 3) { this.fb[o] = px[s + 2]; this.fb[o + 1] = px[s + 1]; this.fb[o + 2] = px[s]; }
+            let o = ((y + row) * this.width + x) * 3, s = row * w * 2;
+            for (let col = 0; col < w; col++, s += 2, o += 3) {
+              const v = px[s] | (px[s + 1] << 8);
+              this.fb[o] = ((v >> 11) * 527 + 23) >> 6;
+              this.fb[o + 1] = (((v >> 5) & 63) * 259 + 33) >> 6;
+              this.fb[o + 2] = ((v & 31) * 527 + 23) >> 6;
+            }
           }
         }
         this.#receiving = false;
         this.#updated = Date.now();
+        this.#asked = false;
         for (const w of this.#waiters.splice(0)) w.resolve();
-        this.#ask(true);
       } else if (type === 1) await this.#read((await this.#read(5)).readUInt16BE(3) * 6);
       else if (type === 3) await this.#read((await this.#read(7)).readUInt32BE(3));
       else if (type !== 2) throw new Error(`unexpected screen message ${type}`);
@@ -145,6 +150,7 @@ export class Vnc {
   }
 
   #ask(incremental) {
+    this.#asked = true;
     const req = Buffer.alloc(10);
     req[0] = 3;
     req[1] = incremental ? 1 : 0;
@@ -155,7 +161,7 @@ export class Vnc {
 
   /**
    * The screen as it is now. The whole picture is fetched once, when connecting; after that only what
-   * changed arrives, because a home connection takes most of a minute to upload a full raw frame.
+   * changed, because a home connection takes most of a minute to upload a full raw frame.
    */
   async screenshot() {
     if (this.#dead) throw this.#dead;
@@ -164,11 +170,14 @@ export class Vnc {
       const first = new Promise((resolve, reject) => this.#waiters.push({ resolve, reject }));
       await Promise.race([first, new Promise((_, no) => (t = setTimeout(() => no(new Error('desktop_unavailable: no picture from the screen server')), 120_000)))]).finally(() => clearTimeout(t));
     }
-    // Let a change that is still arriving finish; a page that never stops moving is cut off.
-    const until = Date.now() + 25_000;
-    while (Date.now() < until && !this.#dead && (this.#receiving || Date.now() - this.#updated < 250)) {
-      if (!this.#receiving && until - Date.now() < 22_000) break;
-      await sleep(50);
+    // Changes are asked for only now, never streamed: a page with an animation would otherwise fill the
+    // host's upload all day. The first answer may be one owed since the last look, so ask until quiet.
+    for (let frame = 0; frame < 4 && !this.#dead; frame++) {
+      const before = this.#updated;
+      if (!this.#asked) this.#ask(true);
+      const quiet = Date.now() + 900;
+      while (!this.#dead && this.#updated === before && (this.#receiving || Date.now() < quiet)) await sleep(30);
+      if (this.#updated === before) break;
     }
     if (this.#dead) throw this.#dead;
     return png(this.fb, this.width, this.height);

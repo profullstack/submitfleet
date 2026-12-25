@@ -260,7 +260,9 @@ function prompt(kit, creds) {
 Accept only the terms needed to list. Uncheck newsletters/marketing where possible.
 If the site emails a verification code or link, run the inbox tool (Bash): node ${INBOX} --minutes 20 --from "<a word from the directory's name or domain>"
 Wait 20-30 seconds and run it again if nothing has arrived yet (up to 6 tries). Type the code, or open the verification link by typing it into Chrome's address bar. Then continue to the submission.
-If an account already exists for that email and the password is rejected (an older run made it), use the site's "forgot password" for ${creds.email}, get the reset link with the inbox tool, set the password to exactly the one above, then sign in.
+${creds.used
+    ? `An older run made this account. If its password is rejected, use the site's "forgot password" for ${creds.email}, get the reset link with the inbox tool, set the password to exactly the one above, then sign in.`
+    : `If an account already exists for that email or username and this password is rejected, STOP (needs_human, "account_exists"). It belongs to someone: never reset its password.`}
 "Continue with Google/GitHub" is allowed ONLY if Chrome is already signed in there and no password has to be typed; otherwise use email sign-up. If email sign-up is not offered at all, STOP (needs_human, "sso_only").`
     : `If submitting requires creating an account or signing in, STOP (needs_human, "account_required").`;
   return `You are submitting a product listing to the directory "${d.name}" on ${OS === 'tron' ? 'the web, in a browser of its own' : OS === 'vnc' ? 'a rented desktop, using the desktop tools' : "the user's desktop, using the w3bs-desktop tools"}.
@@ -352,6 +354,8 @@ screen?.close();
   process.exit(result.outcome === 'signed_in' ? 0 : 1);
 }
 
+const COMMUNITY = /(^|\.)(reddit\.com|news\.ycombinator\.com|lobste\.rs|indiehackers\.com|facebook\.com|discord\.(com|gg)|t\.me)$/i;
+
 // ── Main ─────────────────────────────────────────────────────────────────────
 const limit = Number(o.limit), budget = Number(o.budget);
 const START = Date.now();
@@ -376,6 +380,13 @@ for (const item of queue) {
   if (!kit.destination.submit_url) continue;
   log(`→ ${kit.destination.name} (${kit.destination.submit_url})`);
   if (o['dry-run']) { done++; continue; }
+  // Subreddits and the like are people, not directories: a product post in each, from one account, is
+  // spam and gets the account banned. Those are written and posted by a person.
+  if (COMMUNITY.test(new URL(kit.destination.submit_url).hostname)) {
+    record(item.id, { at: new Date().toISOString(), destination: item.destination, host: 'none', outcome: 'needs_human', reason: 'community: post it by hand', cost: 0 }, 0);
+    log(`  left for a person: ${kit.destination.name} is a community`);
+    continue;
+  }
   if (!claim(item.id)) continue; // another desktop is on it
   const creds = o['no-accounts'] ? null : credsFor(item.destination);
   await openBrowser(kit.destination.submit_url);
