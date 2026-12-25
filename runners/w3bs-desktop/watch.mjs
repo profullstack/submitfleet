@@ -40,7 +40,10 @@ function desktopsBusy() {
 
 async function pending(c) {
   const state = join(DIR, `state-${c.id}.json`);
-  const seen = existsSync(state) ? JSON.parse(readFileSync(state, 'utf8')).attempted ?? {} : {};
+  const saved = existsSync(state) ? JSON.parse(readFileSync(state, 'utf8')) : {};
+  const seen = saved.attempted ?? {};
+  // At its cap a campaign is done until the cap is raised: go on to the next one, and rent nothing for it.
+  if ((saved.spent ?? 0) >= Number(o.budget)) return 0;
   const q = await api(`/campaigns/${c.id}/queue`);
   return q.filter((i) => i.state === 'needs_human' && i.mode === 'assisted' && i.fit !== 'weak' && !seen[i.id]).length;
 }
