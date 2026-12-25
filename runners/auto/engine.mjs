@@ -87,6 +87,7 @@ export async function submit(o) {
         filled.push(f.n);
         if (!String(a.fact ?? '').startsWith('account.')) learned[keyOf(f)] = a;
       } catch (e) {
+        if (e.name === 'BrowserGone' || e.constructor.name === 'BrowserGone') throw e;
         log(`could not fill ${f.label || f.name}: ${e.message}`);
         if (f.required) missing.push(f.label || f.name);
       }
@@ -105,7 +106,8 @@ export async function submit(o) {
 
   // dry: say what would be sent, and send nothing (probe.mjs).
   const stop = (what, p, filled, go) => ({ status: 'dry', reason: `${what}: would press "${go?.text ?? 'nothing'}"`, map: filled.map((n) => { const f = p.fields.find((x) => x.n === n); return `${(f.label || f.hint || f.name).slice(0, 40)} <- ${learned[keyOf(f)]?.fact ?? learned[keyOf(f)]?.option ?? factFor(f)}`; }) });
-  const click = async (btn, p) => { seen.add(`${p.url}|${btn.text}`); await b.click(btn.n); await sleep(settle * 1.6); };
+  // Until something is pressed a lost browser costs nothing, and the submission can be tried again.
+  const click = async (btn, p) => { o.onAct?.(); seen.add(`${p.url}|${btn.text}`); await b.click(btn.n); await sleep(settle * 1.6); };
 
   /** Opens the link, or types the code, that the directory mailed. */
   const verify = async (since) => {

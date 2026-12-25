@@ -4,6 +4,9 @@
 //   node worker.mjs --once     one submission, then stop
 // Environment: SUBMITFLEET_RUNNER_KEY, C0MPUTE_API_KEY, SUBMITFLEET_URL.
 import { randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { ai } from './ai.mjs';
 import { BrowserGone, c0mpute } from './browser.mjs';
 import { submit } from './engine.mjs';
@@ -17,6 +20,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (lane, ...a) => console.log(new Date().toISOString().slice(0, 19), `[${lane}]`, ...a);
 const clouds = c0mpute({ key: C0 });
 const box = mailbox();
+// The browsers this worker holds, on disk: one that was killed leaves none running behind it.
+const HELD = process.env.SF_RENTALS_FILE ?? join(homedir(), 'submitfleet-runner', 'auto-rentals.json');
+const held = new Set();
+const note = () => { try { writeFileSync(HELD, JSON.stringify([...held])); } catch { /* only costs a leftover browser */ } };
+try { for (const id of JSON.parse(readFileSync(HELD, 'utf8'))) await clouds.stop(id).catch(() => {}); } catch { /* first start */ }
+const lost = new Map();
 
 async function api(path, body) {
   for (let i = 0; ; i++) {
@@ -42,7 +51,7 @@ async function logoOf(facts) {
   return r.ok && /^image\//.test(type) && bytes.length < 330_000 ? { name: `logo.${type.split('/')[1].replace('jpeg', 'jpg').replace('svg+xml', 'svg')}`, type, base64: bytes.toString('base64') } : null;
 }
 
-async function work(job, rental, lane) {
+async function work(job, rental, lane, onAct) {
   const facts = Object.fromEntries(job.fields.map((f) => [f.key, f.value]));
   const local = job.mailbox.split('@')[0].replace(/\W/g, '');
   const known = Boolean(job.account);
@@ -57,12 +66,13 @@ async function work(job, rental, lane) {
     recipe: job.recipe,
     logo: () => logoOf(facts).catch(() => null),
     log: (m) => log(lane, `  ${m}`),
+    onAct,
   });
 }
 
 async function lane(name) {
   let rental = null, owner = null, open = null;
-  const drop = async () => { if (rental) await clouds.stop(rental.id).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
+  const drop = async () => { if (rental) { held.delete(rental.id); note(); } if (rental) await clouds.stop(rental.id).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
     // The form may be on its way, so it is not tried again; but the customer's next one need not wait for a timeout.
     if (open) await api(`/runs/${open}/finish`, { status: 'unconfirmed', reason: 'interrupted' }).catch(() => {});
@@ -77,7 +87,7 @@ async function lane(name) {
       // A browser belongs to one customer: its sign-ins never reach the next one.
       if (rental && (owner !== job.workspace_id || rental.expires - Date.now() < 12 * 60_000)) await drop();
       if (!rental) {
-        try { rental = await clouds.rent(60); owner = job.workspace_id; log(name, `rented ${rental.id}`); } catch (e) {
+        try { rental = await clouds.rent(60); held.add(rental.id); note(); owner = job.workspace_id; log(name, `rented ${rental.id}`); } catch (e) {
           log(name, e.message);
           await api(`/runs/${job.run_id}/release`);
           if (once) return;
@@ -88,12 +98,25 @@ async function lane(name) {
       if (rental.view) await api(`/runs/${job.run_id}/watch`, { view_url: rental.view }).catch((e) => log(name, e.message));
       open = job.run_id;
       log(name, `-> ${job.destination.name} (${job.destination.submit_url})`);
-      let r;
+      let r, acted = false;
       try {
-        r = await Promise.race([work(job, rental, name), sleep(15 * 60_000).then(() => ({ status: 'unconfirmed', reason: 'took too long' }))]);
+        r = await Promise.race([work(job, rental, name, () => (acted = true)), sleep(15 * 60_000).then(() => ({ status: 'unconfirmed', reason: 'took too long' }))]);
       } catch (e) {
         r = { status: 'failed', reason: /net::|navigat|did not answer/i.test(e.message) ? 'the site did not load' : `browser trouble: ${e.message}`.slice(0, 200) };
-        if (e instanceof BrowserGone) await drop();
+        if (e instanceof BrowserGone) {
+          await drop();
+          const times = (lost.get(job.intent_id) ?? 0) + 1;
+          lost.set(job.intent_id, times);
+          if (!acted && times < 3) {
+            log(name, `   lost the browser before anything was sent; will try again: ${e.message}`);
+            await api(`/runs/${job.run_id}/release`);
+            open = null;
+            if (once) return;
+            await sleep(30_000);
+            continue;
+          }
+          if (acted) r.status = 'unconfirmed';
+        }
       }
       log(name, `   ${r.status}: ${r.confirmation ?? r.reason ?? ''}`);
       await api(`/runs/${job.run_id}/finish`, { status: r.status, reason: r.reason, listing_url: r.listing_url, confirmation: r.confirmation, outlook: r.outlook, recipe: r.status === 'submitted' ? r.recipe : null, account: r.usedAccount ? { email: job.mailbox, username: job.mailbox.split('@')[0].replace(/\W/g, '').slice(0, 15) } : null });
