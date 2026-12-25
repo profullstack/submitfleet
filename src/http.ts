@@ -10,7 +10,9 @@ import { buildMcpServer } from './mcp.js';
 import { createCrawlGate, type CrawlGate } from './crawl-gate.js';
 import { x402Gateway } from '@profullstack/x402-gateway/hono';
 import type { SubmitFleet } from './service.js';
-import { SubmitFleetError } from './util.js';
+import { safeEqual, SubmitFleetError } from './util.js';
+import { OUTLOOKS, RUN_STATUSES } from './auto.js';
+import { directoryMail } from './mail.js';
 import { createProfileStore, mountProfileRoutes } from '@profullstack/profile';
 import { getUser } from './auth.js';
 import { requireOwner, type Actor } from './workspaces.js';
@@ -172,6 +174,49 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     }
   });
 
+  // ── The automatic-submission worker (runners/auto): its own key, nothing else opens these ──
+  const worker = new Hono<Env>();
+  worker.use('*', async (c, next) => {
+    const key = fleet.auto.config.runnerKey;
+    if (!key || !safeEqual(bearer(c) ?? '', key)) return c.json({ error: 'unauthorized' }, 401);
+    await next();
+  });
+  worker.post('/claim', async (c) => {
+    const b = await body(c, z.object({ worker: z.string().min(1).max(60) }));
+    const job = await fleet.auto.claim(b.worker);
+    if (!job) return c.json({ job: null });
+    const kit = await fleet.submissionKit({ id: 'auto', role: 'agent', workspaceId: job.workspace_id }, job.intent_id);
+    return c.json({ job: { ...job, destination: kit.destination, fields: kit.fields } });
+  });
+  worker.post('/runs/:id/watch', async (c) => {
+    const b = await body(c, z.object({ view_url: z.string().url().max(4000).nullable() }));
+    await fleet.auto.watch(c.req.param('id'), b.view_url);
+    return c.json({ ok: true });
+  });
+  worker.post('/runs/:id/release', async (c) => {
+    await fleet.auto.release(c.req.param('id'));
+    return c.json({ ok: true });
+  });
+  worker.post('/runs/:id/finish', async (c) => {
+    const b = await body(c, z.object({
+      status: z.enum(RUN_STATUSES), reason: z.string().max(1000).nullish(), listing_url: z.string().max(2000).nullish(), confirmation: z.string().max(2000).nullish(),
+      outlook: z.enum(OUTLOOKS).nullish(), recipe: z.record(z.string(), z.unknown()).nullish(), account: z.object({ email: z.string().email(), username: z.string().max(100).nullish() }).nullish(),
+    }));
+    return c.json(await fleet.auto.finish(c.req.param('id'), b));
+  });
+  worker.post('/learn', async (c) => {
+    const b = await body(c, z.object({ items: z.array(z.object({ slug: z.string().max(200), outlook: z.enum(OUTLOOKS) })).max(2000) }));
+    return c.json({ learned: await fleet.auto.learn(b.items) });
+  });
+  // Mail a directory sent to a customer's submission address goes on to them: the accounts are theirs.
+  worker.post('/mail', async (c) => {
+    const b = await body(c, z.object({ to: z.string().max(200), from: z.string().max(300), subject: z.string().max(500), text: z.string().max(20_000) }));
+    const owner = await fleet.auto.mailboxOwner(b.to);
+    if (owner) await (opts.mailer ?? (async () => {}))(directoryMail(owner.email, b));
+    return c.json({ forwarded: Boolean(owner) });
+  });
+  app.route('/worker/v1', worker);
+
   const api = new Hono<Env>();
   api.use('*', originGuard, auth);
   const A = (c: Context<Env>) => c.get('actor');
@@ -201,6 +246,11 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     }
   };
   api.get('/plan', async (c) => c.json({ ...(await fleet.rewards.plan((await person(c)).id)), ...(await fleet.billing.status(A(c).workspaceId)) }));
+  api.get('/auto', async (c) => c.json(await fleet.auto.status(A(c).workspaceId)));
+  api.put('/auto', async (c) => {
+    const b = await body(c, z.object({ enabled: z.boolean(), consent: z.boolean().optional() }));
+    return c.json(await fleet.auto.set(A(c), b.enabled, b.consent === true));
+  });
   api.post('/billing/checkout', async (c) => {
     const u = await person(c);
     throttle(c, 'checkout', 10, 10);

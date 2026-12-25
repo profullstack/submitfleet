@@ -52,7 +52,7 @@ export class Billing {
   }
 
   /** A workspace is Pro while anyone in it is. */
-  private async pro(workspaceId: string): Promise<boolean> {
+  async isPro(workspaceId: string): Promise<boolean> {
     return Boolean(
       await one(this.db, 'SELECT 1 AS x FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND u.pro_until > ? LIMIT 1', workspaceId, new Date(this.now()).toISOString()),
     );
@@ -77,7 +77,7 @@ export class Billing {
    * before stays open; Pro opens everything and uses none of the free ones.
    */
   async open(workspaceId: string, intentIds: string[]): Promise<void> {
-    if (!this.enabled || !intentIds.length || (await this.pro(workspaceId))) return;
+    if (!this.enabled || !intentIds.length || (await this.isPro(workspaceId))) return;
     const { freeSubmissions, priceUsd, days } = this.config;
     const have = new Set((await all<{ intent_id: string }>(this.db, 'SELECT intent_id FROM opened_submissions WHERE workspace_id = ?', workspaceId)).map((r) => r.intent_id));
     const fresh = [...new Set(intentIds)].filter((id) => !have.has(id));

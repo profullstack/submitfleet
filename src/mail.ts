@@ -55,3 +55,14 @@ export function loginMail(to: string, url: string, existing: boolean): Mail {
     html: layout(existing ? 'Sign in to SubmitFleet' : 'Welcome to SubmitFleet', existing ? 'Use this link to sign in. You can add a passkey afterwards for one-tap sign-in.' : 'Use this link to create your account and sign in.', { label: 'Sign in', url }, 'The link works once and expires in 20 minutes. If you did not ask for it, you can ignore this email.'),
   };
 }
+
+/** A directory's mail to a customer's submission address, passed on as plain text. */
+export function directoryMail(to: string, m: { to: string; from: string; subject: string; text: string }): Mail {
+  const note = `Sent by ${m.from} to ${m.to}, the address SubmitFleet uses for your directory accounts.`;
+  return {
+    to,
+    subject: `[Directory] ${m.subject}`.slice(0, 200),
+    text: `${note}\n\n${m.text}`,
+    html: `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#17181a"><p style="color:#6b6f76;font-size:13px">${escapeHtml(note)}</p><div style="white-space:pre-wrap;font-size:15px;line-height:1.5">${escapeHtml(m.text)}</div></body></html>`,
+  };
+}

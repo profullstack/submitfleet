@@ -1,0 +1,17 @@
+[Unit]
+Description=SubmitFleet: automatic submission for Pro customers, in browsers rented on c0mpute
+
+[Service]
+UnsetEnvironment=SSH_AUTH_SOCK
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/.config/submitfleet-runner/auto.env
+MemoryMax=1G
+ExecStart=%h/.local/share/mise/shims/node %h/submitfleet-runner/auto/worker.mjs
+StandardOutput=append:%h/submitfleet-runner/auto.log
+StandardError=append:%h/submitfleet-runner/auto.log
+Restart=always
+RestartSec=30
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
