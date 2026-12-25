@@ -2,7 +2,8 @@
 // Files Pro customers' submissions, one customer per rented c0mpute browser.
 //   node worker.mjs            forever: SF_WORKERS lanes (default 2; c0mpute allows 3 browsers at once)
 //   node worker.mjs --once     one submission, then stop
-// Environment: SUBMITFLEET_RUNNER_KEY, C0MPUTE_API_KEY, SUBMITFLEET_URL.
+// Environment: SUBMITFLEET_RUNNER_KEY, C0MPUTE_API_KEY (rents the browsers), SUBMITFLEET_URL;
+// SF_AI_KEY and SF_AI_URL when the model is asked on another key (our fleet key, which is not charged).
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -60,7 +61,7 @@ async function work(job, rental, lane, onAct) {
     url: job.destination.submit_url,
     facts,
     about: `${facts.name}: ${facts.tagline ?? facts.short_description ?? ''} Categories: ${facts.categories ?? ''}`.slice(0, 400),
-    ask: ai({ key: C0 }),
+    ask: ai({ key: process.env.SF_AI_KEY || C0, base: process.env.SF_AI_URL || undefined }),
     mail: box.for(job.mailbox),
     account: { email: job.mailbox, username: job.account?.username ?? local.slice(0, 15), password: `${randomBytes(12).toString('base64url')}a7!`, known },
     recipe: job.recipe,
