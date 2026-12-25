@@ -38,10 +38,13 @@ const COMMUNITY = /(^|\.)(reddit\.com|news\.ycombinator\.com|lobste\.rs|indiehac
 export interface AutoConfig {
   runnerKey?: string;
   perPeriod: number;
+  /** Workspaces another runner of ours already works: two would list a product twice. */
+  elsewhere?: string[];
 }
 export const autoFromEnv = (env: NodeJS.ProcessEnv = process.env): AutoConfig => ({
   runnerKey: env.SUBMITFLEET_RUNNER_KEY || undefined,
   perPeriod: Math.max(0, Math.floor(Number(env.SUBMITFLEET_AUTO_PER_PERIOD ?? 100))) || 0,
+  elsewhere: (env.SUBMITFLEET_AUTO_ELSEWHERE ?? '').split(',').map((s) => s.trim()).filter(Boolean),
 });
 
 export interface FinishInput {
@@ -83,16 +86,19 @@ export class Auto {
     const s = await one<{ enabled: number; mailbox: string; consent_at: string }>(this.db, 'SELECT enabled, mailbox, consent_at FROM auto_settings WHERE workspace_id = ?', ws);
     const pro = await this.billing().isPro(ws);
     const used = await this.used(ws);
+    const admin = await this.billing().isAdmin(ws);
     const cols = 'r.id, r.status, r.reason, r.listing_url, r.confirmation, r.view_url, r.started_at, r.finished_at, r.intent_id, r.campaign_id, d.name, d.slug';
     const runs = await all<Record<string, unknown>>(this.db, `SELECT ${cols} FROM auto_runs r JOIN destinations d ON d.id = r.destination_id WHERE r.workspace_id = ? AND r.status <> 'released' ORDER BY r.started_at DESC LIMIT 50`, ws);
     return {
       available: Boolean(this.config.runnerKey) && this.config.perPeriod > 0,
       enabled: Boolean(s?.enabled),
       pro,
+      elsewhere: Boolean(this.config.elsewhere?.includes(ws)),
+      unlimited: admin,
       per_period: this.config.perPeriod,
       period_days: AUTO_PERIOD_DAYS,
       used,
-      left: Math.max(0, this.config.perPeriod - used),
+      left: admin ? null : Math.max(0, this.config.perPeriod - used),
       mailbox: s?.mailbox ?? null,
       now: runs.filter((r) => r.status === 'running').map(({ view_url, name, started_at }) => ({ name, view_url, started_at })),
       runs: runs.filter((r) => r.status !== 'running').map(({ view_url: _v, ...r }) => r),
@@ -102,6 +108,7 @@ export class Auto {
   async set(a: Actor, enabled: boolean, consent: boolean) {
     if (a.role !== 'owner') throw new SubmitFleetError('owner_required', 'only the owner can turn automatic submission on or off');
     if (enabled) {
+      if (this.config.elsewhere?.includes(a.workspaceId)) throw new SubmitFleetError('invalid_state', 'Your campaigns are already being submitted.');
       if (!consent) throw new SubmitFleetError('invalid_request', 'agree to let SubmitFleet submit, create directory accounts and accept their terms for you');
       if (!(await this.billing().isPro(a.workspaceId))) throw new SubmitFleetError('payment_required', 'Automatic submission is part of Pro.');
     }
@@ -126,7 +133,8 @@ export class Auto {
        ORDER BY COALESCE((SELECT MAX(started_at) FROM auto_runs r WHERE r.workspace_id = s.workspace_id), '') LIMIT 50`,
     );
     for (const w of waiting) {
-      if (!(await this.billing().isPro(w.workspace_id)) || (await this.used(w.workspace_id)) >= this.config.perPeriod) continue;
+      if (this.config.elsewhere?.includes(w.workspace_id) || !(await this.billing().isPro(w.workspace_id))) continue;
+      if ((await this.used(w.workspace_id)) >= this.config.perPeriod && !(await this.billing().isAdmin(w.workspace_id))) continue;
       const rows = await all<{ id: string; campaign_id: string; destination_id: string; submission_url: string | null; outlook: string | null; recipe_json: string | null }>(
         this.db,
         `SELECT i.id, i.campaign_id, i.destination_id, d.submission_url, m.outlook, m.recipe_json

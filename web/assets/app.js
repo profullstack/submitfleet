@@ -847,13 +847,14 @@ async function autoCard() {
     };
     const intro = h('p', {}, h('b', {}, 'We submit for you. '), `A browser of your own, rented on c0mpute, opens each directory, fills in the form with the details you approved, and confirms by email where a site asks for it. Up to ${a.per_period} directories every ${a.period_days} days.`);
     const limits = h('p', { class: 'muted small' }, 'Some directories will still need you: those with a CAPTCHA, or that only let you sign in with Google or GitHub. We never pay for a listing. A submission counts as done only when the directory says so.');
+    if (a.elsewhere) return box.replaceChildren(h('p', {}, h('span', { class: 'pill green' }, 'On'), ' Your running campaigns are already being submitted for you.'));
     if (!a.pro) return box.replaceChildren(intro, limits, h('div', { class: 'btn-row' }, upgradeButton('Get Pro')));
     const rows = a.runs.map((r) => h('div', { class: 'item' }, h('img', { class: 'fav', src: `/d/${r.slug}/icon`, alt: '', loading: 'lazy' }),
       h('div', {}, h('div', { class: 'title' }, r.name), h('div', { class: 'sub' }, r.confirmation ? `They said: “${r.confirmation}”` : r.reason || '')),
       h('div', { class: 'btn-row' }, h('span', { class: `pill ${(RUN[r.status] || ['', ''])[1]}` }, (RUN[r.status] || [r.status])[0]), r.listing_url ? h('a', { href: r.listing_url, target: '_blank', rel: 'noopener noreferrer' }, 'open') : null)));
     box.replaceChildren(intro, limits,
       ...(a.enabled
-        ? [h('p', {}, h('span', { class: 'pill green' }, 'On'), ` ${a.used} of ${a.per_period} used, ${a.left} left.`),
+        ? [h('p', {}, h('span', { class: 'pill green' }, 'On'), a.unlimited ? ` ${a.used} in the last ${a.period_days} days. No limit.` : ` ${a.used} of ${a.per_period} used, ${a.left} left.`),
           ...a.now.map((n) => h('div', { class: 'notice info' }, `Working on ${n.name}. `, n.view_url ? h('a', { href: n.view_url, target: '_blank', rel: 'noopener noreferrer' }, 'Watch it live') : null)),
           h('p', { class: 'muted small' }, `Directory accounts are made with ${a.mailbox}. Mail to it is passed on to you, so you can take over any of them with "forgot password".`),
           h('div', { class: 'btn-row' }, h('button', { class: 'btn', type: 'button', onclick: () => set(false) }, 'Turn off'))]
@@ -871,11 +872,13 @@ async function planCard() {
   const plan = await api('/plan');
   const paid = new URLSearchParams(location.search).has('paid');
   const status = h('div', {});
-  const paint = (p) => status.replaceChildren(p.pro_active
+  const paint = (p) => status.replaceChildren(plan.admin
+    ? h('p', {}, h('span', { class: 'pill green' }, 'Admin'), ' Everything, free, with no limits.')
+    : p.pro_active
     ? h('p', {}, h('span', { class: 'pill green' }, 'Pro'), ` until ${longDate(p.pro_until)} (${p.days_left} ${p.days_left === 1 ? 'day' : 'days'} left)`)
     : h('p', {}, h('span', { class: 'pill' }, 'Free'), p.pro_until ? ` Pro ended ${longDate(p.pro_until)}.` : ''));
   paint(plan);
-  const buy = plan.billing
+  const buy = plan.billing && !plan.admin
     ? h('div', { class: 'stack' },
         paid && !plan.pro_active ? h('div', { class: 'notice info' }, 'Thanks. Pro starts as soon as the payment confirms, usually within a few minutes. Reload to check.') : null,
         h('p', {}, h('b', {}, `Pro: $${plan.price_usd} for ${plan.price_days} days. `), 'We submit to directories for you, and every other submission is prepared. For all your products. It does not renew by itself.'),
