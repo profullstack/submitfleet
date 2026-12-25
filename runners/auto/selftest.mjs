@@ -27,6 +27,11 @@ const server = createServer(async (q, s) => {
     case '/member': if (!user) return go('/signup'); return post ? send(page('Done', '<p>Submission received. It is pending review.</p>')) : send(page('Add your product', FORM()));
     case '/signup': if (post) { code = '482913'; mails.push({ at: Date.now(), links: [], codes: [code], email: f.e }); return go('/code'); } return send(page('Create your account', '<form method=post><p><label>Email <input type=email name=e required></label><p><label>Password <input type=password name=p required></label><p><label>Confirm password <input type=password name=p2 required></label><p><button>Create account</button></form><button>Continue with Google</button>'));
     case '/code': if (post) { if (f.c === code) { user = 1; return go('/dash'); } return send(page('Enter the code', 'invalid code')); } return send(page('Enter the code', '<p>We sent a code to your email.</p><form method=post><label>Verification code <input name=c maxlength=6></label><button>Verify</button></form>'));
+    case '/magic': if (!user) return go('/mail-login'); return send(page('Welcome', '<p>Good to see you again. Pick something to do today, there is plenty.</p><a href="/import">Submit product</a> <a href="/archive">Launch archive</a>'));
+    case '/mail-login': if (post) { mails.push({ at: Date.now(), codes: [], links: [`${base}/enter`] }); return send(page('Check your email', '<p>We sent you a sign-in link.</p>')); } return send(page('Log in', '<form method=post><label>Email <input type=email name=e></label><button>Continue with email</button></form><button>Continue with Google</button><form><p>Get our newsletter in your inbox</p><input type=email name=nl placeholder=you@example.com required><button>Subscribe</button></form>'));
+    case '/enter': user = 1; return go('/magic');
+    case '/import': return post ? go('/details') : send(page('Submit', '<form method=post><label>Product URL <input name=u type=url></label><button>Continue</button></form>'));
+    case '/details': return post ? send(page('Done', '<p>Thanks! Your product is in the review queue.</p>')) : send(page('Details', `<style>.x{position:fixed;inset:0;background:#0008}</style><div class=x id=onetrust-consent-sdk><button>Accept all</button></div>${FORM().replace('<button>Submit tool', '<button id=go disabled>Submit tool')}<script>document.querySelector('[name=d]').oninput=()=>{go.disabled=false}</script>`));
     case '/taken': return post ? send(page('Create your account', '<p>An account with this email already exists.</p><form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>')) : send(page('Create your account', '<form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>'));
     default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
   }
@@ -54,6 +59,8 @@ await expect('/asks', 'needs_human', (r) => /revenue/i.test(r.reason) && !got['/
 await expect('/oauth', 'needs_human', (r) => r.outlook === 'sso');
 await expect('/home', 'submitted');
 await expect('/member', 'submitted', (_r, f) => f.n === facts.name && got['/signup'].e === 'go-1@in.submitfleet.com' && got['/signup'].p === got['/signup'].p2);
+user = null;
+await expect('/magic', 'submitted', (_r, f) => got['/details']?.n === facts.name && got['/import'].u === facts.url && !got['/mail-login'].nl);
 await expect('/taken', 'needs_human', (r) => /already exists/.test(r.reason));
 server.close();
 console.log(bad ? `${bad} failed` : 'all good');

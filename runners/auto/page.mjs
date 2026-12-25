@@ -137,9 +137,11 @@ export function mainFields(p) {
 export const OPTIONS = `(() => { let n = 9000; return JSON.stringify([...document.querySelectorAll('[role=option],[role=listbox] li,[role=menuitemradio],[cmdk-item],[data-radix-collection-item]')].filter((e) => e.getBoundingClientRect().height > 1).slice(0, 80).map((e) => { e.setAttribute('data-sf', ++n); return { n, text: (e.innerText || e.textContent).replace(/\\s+/g, ' ').trim().slice(0, 80) }; })); })()`;
 
 /** A link or button that leads toward the submission form. */
-export function wayIn(p, seen) {
+export function wayIn(p, seen, signedIn = false) {
   const fresh = p.buttons.filter((b) => !isPaidButton(b.text) && !seen.has(`${p.url}|${b.text}`) && !OAUTH.test(b.text));
-  return fresh.find((b) => has(/submit|add (your|a|my)|list (your|a|my)|(new|post a) (listing|product|tool)|launch (your|now|a)/i, b.text)) ?? fresh.find((b) => has(/sign ?up|create (an )?account|register|get started|join/i, b.text)) ?? fresh.find((b) => has(/free/i, b.text)) ?? fresh.find((b) => has(/^(sign|log) ?in$/i, b.text)) ?? null;
+  const to = fresh.find((b) => has(/\bsubmit\b|\badd (your|a|my)\b|\blist (your|a|my)\b|\b(new|post a) (listing|product|tool|launch)\b|\blaunch (your|now|a)\b/i, b.text));
+  if (to || signedIn) return to ?? null;
+  return fresh.find((b) => has(/sign ?up|create (an )?account|register|get started|join/i, b.text)) ?? fresh.find((b) => has(/free/i, b.text)) ?? fresh.find((b) => has(/^(sign|log) ?in$/i, b.text)) ?? null;
 }
 
 const DONE = /(thank(s| you)[^.!?\n]{0,120}|[^.!?\n]{0,80}(successfully (submitted|added|sent|received|listed|created)|(has|have) been (submitted|received|added|sent|listed)|submission (received|sent|complete|successful|confirmed)|we('| wi)ll (review|get back|be in touch|email)|(pending|under|in|awaiting) (review|approval|moderation)|in the (review )?queue|is (now )?live)[^.!?\n]{0,120})/gi;

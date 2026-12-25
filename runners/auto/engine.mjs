@@ -21,6 +21,7 @@ export async function submit(o) {
   const seen = new Set();
   const host = new URL(o.url).hostname.replace(/^www\./, '');
   const end = (status, reason, extra = {}) => ({ status, reason, recipe: Object.keys(learned).length ? { v: 1, map: learned } : null, usedAccount, ...extra });
+  let signedIn = false, imported = 0;
   let usedAccount = account.known, triedSignup = false, triedLogin = false, sent = 0, mailChecks = 0;
 
   const read = async () => {
@@ -140,6 +141,7 @@ export async function submit(o) {
     if (k === 'sso') return end('needs_human', 'only signs in with Google, GitHub or similar', { outlook: 'sso' });
 
     if (k === 'signup' || k === 'login' || k === 'email_login' || k === 'code') {
+      if (signedIn && k !== 'code') return end('needs_human', 'the site signed us out again', { outlook: 'unclear' });
       if (p.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
       if (k === 'login' && !account.known && !triedSignup) {
         const join = p.buttons.find((x) => /sign ?up|create|register|join/i.test(x.text) && !seen.has(`${p.url}|${x.text}`));
@@ -161,7 +163,9 @@ export async function submit(o) {
         const asked = /check your (e-?mail|inbox)|verif(y|ication)|confirm your e-?mail|magic link|we('ve| have)? sent|enter the code|one-time/i.test(q.text.replace(p.text, '')) || kind(q) === 'code' || k === 'email_login';
         if (asked) { mailChecks++; if (!(await verify(since))) return end('needs_human', 'the verification email did not arrive', { outlook: 'unclear' }); }
       } else { mailChecks++; if (!(await verify(since - 60_000))) return end('needs_human', 'the verification email did not arrive', { outlook: 'unclear' }); }
-      // Signed in: go to the form itself rather than wherever sign-in landed.
+      // Signed in: go to the form itself rather than wherever sign-in landed. Links tried before may lead there now.
+      signedIn = true;
+      seen.clear();
       if (kind(await read()) !== 'product_form') { await b.goto(o.url); await sleep(settle); }
       continue;
     }
@@ -172,6 +176,17 @@ export async function submit(o) {
       if (missing.length) return end('needs_human', `the form asks for: ${missing.slice(0, 4).join(', ')}`);
       if (!go) return end(p.buttons.some((x) => isPaidButton(x.text)) ? 'skipped' : 'needs_human', p.buttons.some((x) => isPaidButton(x.text)) ? 'only paid listings' : 'no way to send the form', { outlook: p.buttons.some((x) => isPaidButton(x.text)) ? 'paid' : 'unclear' });
       if (o.dry) return stop('form', p, filled, go);
+      // Only an address to read the product from: a first step, not the submission.
+      const facts_ = new Set(p.fields.filter((f) => filled.includes(f.n)).map((f) => learned[keyOf(f)]?.fact ?? factFor(f)));
+      if (facts_.size === 1 && facts_.has('url') && !p.fields.some((f) => ['textarea', 'editor'].includes(f.type)) && ++imported <= 2) {
+        await click(go, p);
+        for (let i = 0; i < 8; i++) { const q = await b.eval(READ); if (q.url !== p.url || q.fields.length > p.fields.length || confirmation(before, q)) break; await sleep(settle * 2); }
+        const q = await read();
+        const said = confirmation(before, q);
+        if (said) return end('submitted', null, { confirmation: said, listing_url: q.url !== p.url ? q.url : null, outlook: 'works' });
+        if (complaints(before, q).length) return end('needs_human', `the form refused it: ${complaints(before, q).join('; ')}`.slice(0, 280));
+        continue;
+      }
       if (++sent > 4) return end('unconfirmed', 'the form kept asking for more');
       const since = Date.now() - 5000;
       await click(go, p);
@@ -191,7 +206,7 @@ export async function submit(o) {
     }
 
     if (sent) return end('unconfirmed', 'the form was sent, but the site did not confirm it');
-    const way = wayIn(p, seen);
+    const way = wayIn(p, seen, signedIn);
     if (!way) return end('needs_human', p.captcha ? 'CAPTCHA' : 'no submission form found', { outlook: p.captcha ? 'captcha' : 'no_form' });
     await click(way, p);
   }
