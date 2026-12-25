@@ -61,9 +61,14 @@ async function work(job, rental, lane) {
 }
 
 async function lane(name) {
-  let rental = null, owner = null;
+  let rental = null, owner = null, open = null;
   const drop = async () => { if (rental) await clouds.stop(rental.id).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
-  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { await drop(); process.exit(0); });
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
+    // The form may be on its way, so it is not tried again; but the customer's next one need not wait for a timeout.
+    if (open) await api(`/runs/${open}/finish`, { status: 'unconfirmed', reason: 'interrupted' }).catch(() => {});
+    await drop();
+    process.exit(0);
+  });
   for (;;) {
     let job = null;
     try {
@@ -81,6 +86,7 @@ async function lane(name) {
         }
       }
       if (rental.view) await api(`/runs/${job.run_id}/watch`, { view_url: rental.view }).catch((e) => log(name, e.message));
+      open = job.run_id;
       log(name, `-> ${job.destination.name} (${job.destination.submit_url})`);
       let r;
       try {
@@ -91,7 +97,9 @@ async function lane(name) {
       }
       log(name, `   ${r.status}: ${r.confirmation ?? r.reason ?? ''}`);
       await api(`/runs/${job.run_id}/finish`, { status: r.status, reason: r.reason, listing_url: r.listing_url, confirmation: r.confirmation, outlook: r.outlook, recipe: r.status === 'submitted' ? r.recipe : null, account: r.usedAccount ? { email: job.mailbox, username: job.mailbox.split('@')[0].replace(/\W/g, '').slice(0, 15) } : null });
+      open = null;
     } catch (e) {
+      open = null;
       log(name, `error: ${e.message}`);
       await drop();
       if (!once) await sleep(60_000);
