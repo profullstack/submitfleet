@@ -70,14 +70,17 @@ async function work(job, rental, lane, onAct) {
   });
 }
 
+// One way out for every lane together: the first to be done must not end the program under the others.
+const closing = [];
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { await Promise.allSettled(closing.map((f) => f())); process.exit(0); });
+
 async function lane(name) {
   let rental = null, owner = null, open = null;
   const drop = async () => { if (rental) { held.delete(rental.id); note(); } if (rental) await clouds.stop(rental.id).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
-  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
+  closing.push(async () => {
     // The form may be on its way, so it is not tried again; but the customer's next one need not wait for a timeout.
     if (open) await api(`/runs/${open}/finish`, { status: 'unconfirmed', reason: 'interrupted' }).catch(() => {});
     await drop();
-    process.exit(0);
   });
   for (;;) {
     let job = null;
