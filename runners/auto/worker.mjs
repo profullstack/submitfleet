@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// Files Pro customers' submissions, one customer per rented c0mpute browser.
+//   node worker.mjs            forever: SF_WORKERS lanes (default 2; c0mpute allows 3 browsers at once)
+//   node worker.mjs --once     one submission, then stop
+// Environment: SUBMITFLEET_RUNNER_KEY, C0MPUTE_API_KEY, SUBMITFLEET_URL.
+import { randomBytes } from 'node:crypto';
+import { ai } from './ai.mjs';
+import { BrowserGone, c0mpute } from './browser.mjs';
+import { submit } from './engine.mjs';
+import { mailbox } from './mailbox.mjs';
+
+const URL_ = (process.env.SUBMITFLEET_URL ?? 'https://submitfleet.pwa.pit.world').replace(/\/+$/, '');
+const { SUBMITFLEET_RUNNER_KEY: KEY, C0MPUTE_API_KEY: C0 } = process.env;
+if (!KEY || !C0) throw new Error('SUBMITFLEET_RUNNER_KEY and C0MPUTE_API_KEY are needed');
+const once = process.argv.includes('--once');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (lane, ...a) => console.log(new Date().toISOString().slice(0, 19), `[${lane}]`, ...a);
+const clouds = c0mpute({ key: C0 });
+const box = mailbox();
+
+async function api(path, body) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(`${URL_}/worker/v1${path}`, { method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(30_000) });
+      if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      if (!r.ok) throw Object.assign(new Error(`${path}: ${j.message ?? j.error}`), { final: true });
+      return j;
+    } catch (e) {
+      if (e.final || i >= 5) throw e;
+      await sleep(3000 * 2 ** i);
+    }
+  }
+}
+
+async function logoOf(facts) {
+  if (!facts.logo) return null;
+  const r = await fetch(facts.logo, { signal: AbortSignal.timeout(20_000) });
+  const type = r.headers.get('content-type')?.split(';')[0] ?? '';
+  const bytes = Buffer.from(await r.arrayBuffer());
+  // The browser takes a command of at most half a megabyte.
+  return r.ok && /^image\//.test(type) && bytes.length < 330_000 ? { name: `logo.${type.split('/')[1].replace('jpeg', 'jpg').replace('svg+xml', 'svg')}`, type, base64: bytes.toString('base64') } : null;
+}
+
+async function work(job, rental, lane) {
+  const facts = Object.fromEntries(job.fields.map((f) => [f.key, f.value]));
+  const local = job.mailbox.split('@')[0].replace(/\W/g, '');
+  const known = Boolean(job.account);
+  return submit({
+    browser: clouds.driver(rental.id),
+    url: job.destination.submit_url,
+    facts,
+    about: `${facts.name}: ${facts.tagline ?? facts.short_description ?? ''} Categories: ${facts.categories ?? ''}`.slice(0, 400),
+    ask: ai({ key: C0 }),
+    mail: box.for(job.mailbox),
+    account: { email: job.mailbox, username: job.account?.username ?? local.slice(0, 15), password: `${randomBytes(12).toString('base64url')}a7!`, known },
+    recipe: job.recipe,
+    logo: () => logoOf(facts).catch(() => null),
+    log: (m) => log(lane, `  ${m}`),
+  });
+}
+
+async function lane(name) {
+  let rental = null, owner = null;
+  const drop = async () => { if (rental) await clouds.stop(rental.id).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { await drop(); process.exit(0); });
+  for (;;) {
+    let job = null;
+    try {
+      job = (await api('/claim', { worker: name })).job;
+      if (!job) { await drop(); if (once) return; await sleep(60_000); continue; }
+      // A browser belongs to one customer: its sign-ins never reach the next one.
+      if (rental && (owner !== job.workspace_id || rental.expires - Date.now() < 12 * 60_000)) await drop();
+      if (!rental) {
+        try { rental = await clouds.rent(60); owner = job.workspace_id; log(name, `rented ${rental.id}`); } catch (e) {
+          log(name, e.message);
+          await api(`/runs/${job.run_id}/release`);
+          if (once) return;
+          await sleep(120_000);
+          continue;
+        }
+      }
+      if (rental.view) await api(`/runs/${job.run_id}/watch`, { view_url: rental.view }).catch((e) => log(name, e.message));
+      log(name, `-> ${job.destination.name} (${job.destination.submit_url})`);
+      let r;
+      try {
+        r = await Promise.race([work(job, rental, name), sleep(15 * 60_000).then(() => ({ status: 'unconfirmed', reason: 'took too long' }))]);
+      } catch (e) {
+        r = { status: 'failed', reason: /net::|navigat|did not answer/i.test(e.message) ? 'the site did not load' : `browser trouble: ${e.message}`.slice(0, 200) };
+        if (e instanceof BrowserGone) await drop();
+      }
+      log(name, `   ${r.status}: ${r.confirmation ?? r.reason ?? ''}`);
+      await api(`/runs/${job.run_id}/finish`, { status: r.status, reason: r.reason, listing_url: r.listing_url, confirmation: r.confirmation, outlook: r.outlook, recipe: r.status === 'submitted' ? r.recipe : null, account: r.usedAccount ? { email: job.mailbox, username: job.mailbox.split('@')[0].replace(/\W/g, '').slice(0, 15) } : null });
+    } catch (e) {
+      log(name, `error: ${e.message}`);
+      await drop();
+      if (!once) await sleep(60_000);
+    }
+    if (once) { await drop(); return; }
+  }
+}
+
+/** Customers get the mail their directory accounts receive. */
+async function forward() {
+  for (;;) {
+    try {
+      for (const m of await box.poll()) await api('/mail', { to: m.to, from: m.from, subject: m.subject || '(no subject)', text: m.text.slice(0, 19_000) });
+    } catch (e) { log('mail', e.message); }
+    if (once) return;
+    await sleep(45_000);
+  }
+}
+
+const lanes = once ? 1 : Math.max(1, Math.min(3, Number(process.env.SF_WORKERS ?? 2)));
+if (!once) void forward();
+await Promise.all(Array.from({ length: lanes }, (_, i) => lane(`auto${i + 1}`)));
+if (once) process.exit(0);

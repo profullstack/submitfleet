@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { run, one } from '../src/db.js';
+import { buildApp } from '../src/http.js';
+import type { Mail } from '../src/mail.js';
+import { harness, type Harness } from './helpers.js';
+
+process.env.PROFULLSTACK_FOOTER_OFFLINE ??= '1';
+const KEY = 'runner-key';
+let h: Harness;
+let app: ReturnType<typeof buildApp>;
+let mails: Mail[];
+const worker = async (path: string, body: unknown, key = KEY) => {
+  const r = await app.request(`/worker/v1${path}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return { status: r.status, body: (await r.json()) as any };
+};
+const claim = async () => (await worker('/claim', { worker: 'w1' })).body.job;
+
+/** A second customer or the first: a workspace with an approved product and `n` prepared submissions. */
+async function customer(ws: string, n: number, pro = true) {
+  const db = h.fleet.db;
+  const now = new Date().toISOString();
+  await run(db, 'INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES (?, ?, ?)', ws, ws, now);
+  await run(db, 'INSERT INTO users (id, email, created_at, updated_at, pro_until) VALUES (?, ?, ?, ?, ?)', `u_${ws}`, `${ws}@acme.test`, now, now, pro ? new Date(Date.now() + 9e8).toISOString() : null);
+  await run(db, "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'owner', ?)", `u_${ws}`, ws, now);
+  const actor = { workspaceId: ws, role: 'owner' as const, id: `user:u_${ws}` };
+  const p = (await h.fleet.productCreate(actor, { url: `https://${ws}.test/`, name: `Acme ${ws}`, tagline: 'Does things', description: 'It does things well.', categories: ['saas'] } as never)) as { id: string };
+  await h.fleet.productApproveFacts(actor, p.id);
+  for (let i = 0; i < n; i++) {
+    await run(db, "INSERT OR IGNORE INTO destinations (id, slug, name, canonical_domain, kind, listing_group, submission_url, fee_status, created_at, updated_at) VALUES (?, ?, ?, ?, 'directory', ?, ?, 'source_labeled_free', ?, ?)", `d${i}`, `dir-${i}`, `Dir ${i}`, `dir${i}.example`, `dir${i}.example`, `https://dir${i}.example/submit`, now, now);
+  }
+  const plan = await h.fleet.campaignPlan(actor, { productId: p.id, destinations: Array.from({ length: n }, (_, i) => `dir-${i}`), includeUnknownPricing: true } as never);
+  const req = await h.fleet.approvalRequest(actor, plan.campaign.id);
+  await h.fleet.approvalGrant(actor, plan.campaign.id, (req as { scope_hash: string }).scope_hash);
+  await h.fleet.campaignRun(actor, plan.campaign.id);
+  return actor;
+}
+beforeEach(async () => {
+  mails = [];
+  h = await harness(undefined, { auto: { runnerKey: KEY, perPeriod: 3 }, billing: { apiKey: 'k', webhookSecret: 's', priceUsd: 19, days: 30, freeSubmissions: 2 } });
+  app = buildApp(h.fleet, { mailer: async (m) => void mails.push(m), publicOrigin: 'http://localhost', crawlGate: null });
+});
+afterEach(() => h?.cleanup());
+
+describe('automatic submission', () => {
+  it('needs Pro, the owner and their agreement', async () => {
+    const free = await customer('free', 1, false);
+    await expect(h.fleet.auto.set(free, true, true)).rejects.toMatchObject({ code: 'payment_required' });
+    const a = await customer('a', 1);
+    await expect(h.fleet.auto.set({ ...a, role: 'agent' }, true, true)).rejects.toMatchObject({ code: 'owner_required' });
+    await expect(h.fleet.auto.set(a, true, false)).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(await claim()).toBeNull();
+    expect((await h.fleet.auto.set(a, true, true)).mailbox).toMatch(/^go-[0-9a-f]{12}@in\.submitfleet\.com$/);
+  });
+  it('gives one submission at a time per customer, their own facts and mailbox, and takes turns', async () => {
+    const [a, b] = [await customer('a', 3), await customer('b', 3)];
+    await h.fleet.auto.set(a, true, true);
+    await h.fleet.auto.set(b, true, true);
+    const [x, y] = [await claim(), await claim()];
+    expect(new Set([x.workspace_id, y.workspace_id])).toEqual(new Set(['a', 'b']));
+    expect(await claim()).toBeNull();
+    expect(x.mailbox).not.toBe(y.mailbox);
+    expect(x.fields.find((f: any) => f.key === 'name').value).toBe(`Acme ${x.workspace_id}`);
+  });
+  it('counts as submitted only with the directory\'s own words', async () => {
+    const a = await customer('a', 2);
+    await h.fleet.auto.set(a, true, true);
+    const j = await claim();
+    expect((await worker(`/runs/${j.run_id}/finish`, { status: 'submitted', confirmation: ' ' })).body.status).toBe('unconfirmed');
+    expect((await one<{ state: string }>(h.fleet.db, 'SELECT state FROM intents WHERE id = ?', j.intent_id))!.state).toBe('needs_human');
+    const k = await claim();
+    expect(k.intent_id).not.toBe(j.intent_id);
+    expect((await worker(`/runs/${k.run_id}/finish`, { status: 'submitted', confirmation: 'Thanks! We will review your tool.', recipe: { v: 1 } })).body.status).toBe('submitted');
+    expect((await one<{ state: string }>(h.fleet.db, 'SELECT state FROM intents WHERE id = ?', k.intent_id))!.state).toBe('submitted');
+    expect((await worker(`/runs/${k.run_id}/finish`, { status: 'failed' })).status).toBe(404);
+  });
+  it('stops at the allowance, and a run that opened nothing uses none of it', async () => {
+    const a = await customer('a', 6);
+    await h.fleet.auto.set(a, true, true);
+    const first = await claim();
+    await worker(`/runs/${first.run_id}/release`, {});
+    for (let i = 0; i < 3; i++) await worker(`/runs/${(await claim()).run_id}/finish`, { status: 'needs_human', reason: 'captcha' });
+    expect(await claim()).toBeNull();
+    expect(await h.fleet.auto.status('a')).toMatchObject({ used: 3, left: 0 });
+  });
+  it('one customer\'s CAPTCHA is not tried for the next; what works comes first, with its recipe', async () => {
+    const [a, b] = [await customer('a', 3), await customer('b', 3)];
+    await h.fleet.auto.set(a, true, true);
+    const j = await claim();
+    await worker(`/runs/${j.run_id}/finish`, { status: 'needs_human', reason: 'captcha', outlook: 'captcha' });
+    const k = await claim();
+    await worker(`/runs/${k.run_id}/finish`, { status: 'submitted', confirmation: 'Received', recipe: { map: { Name: 'name' } } });
+    await h.fleet.auto.set(a, false, false);
+    await h.fleet.auto.set(b, true, true);
+    const m = await claim();
+    expect(m.destination.slug).toBe(k.destination.slug);
+    expect(m.recipe).toEqual({ map: { Name: 'name' } });
+    await worker(`/runs/${m.run_id}/finish`, { status: 'failed' });
+    const n = await claim();
+    expect(n.destination.slug).not.toBe(j.destination.slug);
+    await worker(`/runs/${n.run_id}/finish`, { status: 'failed' });
+    expect(await claim()).toBeNull();
+  });
+  it('a worker that died is never followed by a second try', async () => {
+    const a = await customer('a', 1);
+    await h.fleet.auto.set(a, true, true);
+    const j = await claim();
+    await run(h.fleet.db, "UPDATE auto_runs SET lease_expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?", j.run_id);
+    expect(await claim()).toBeNull();
+    expect((await h.fleet.auto.status('a')).runs[0]).toMatchObject({ status: 'unconfirmed' });
+  });
+  it('the worker door opens only with the worker key, and shows only c0mpute links', async () => {
+    const a = await customer('a', 1);
+    await h.fleet.auto.set(a, true, true);
+    expect((await worker('/claim', { worker: 'x' }, 'nope')).status).toBe(401);
+    const j = await claim();
+    expect((await worker(`/runs/${j.run_id}/watch`, { view_url: 'https://evil.example/x' })).status).toBe(400);
+    expect((await worker(`/runs/${j.run_id}/watch`, { view_url: 'https://c0mpute.com/browse#v=1' })).status).toBe(200);
+    expect((await h.fleet.auto.status('a')).now[0]).toMatchObject({ view_url: 'https://c0mpute.com/browse#v=1' });
+  });
+  it('passes a directory\'s mail on to the owner of that mailbox', async () => {
+    const a = await customer('a', 1);
+    const { mailbox } = await h.fleet.auto.set(a, true, true);
+    expect((await worker('/mail', { to: mailbox, from: 'Dir <x@dir.example>', subject: 'Confirm', text: '<b>hi</b>' })).body.forwarded).toBe(true);
+    expect(mails[0]).toMatchObject({ to: 'a@acme.test', subject: '[Directory] Confirm' });
+    expect(mails[0]!.html).toContain('&lt;b&gt;hi');
+    expect((await worker('/mail', { to: 'go-x@in.submitfleet.com', from: 'x', subject: 's', text: 't' })).body.forwarded).toBe(false);
+  });
+});

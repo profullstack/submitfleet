@@ -1,0 +1,60 @@
+// Runs the engine against a practice site on this machine, in a local TronBrowser: node selftest.mjs
+import { createServer } from 'node:http';
+import { pick } from './ai.mjs';
+import { local } from './browser.mjs';
+import { submit } from './engine.mjs';
+
+const page = (t, b) => `<!doctype html><meta charset=utf-8><title>${t}</title><body><h1>${t}</h1>${b}`;
+const FORM = (extra = '', action = '') => `<form method=post action="${action}"><p><label>Tool name * <input name=n required></label><p><label>Website * <input type=url name=u required></label><p><label>Tagline <input name=t maxlength=50></label><p>Tell us about it<br><textarea name=d required></textarea>${extra}<p><label><input type=checkbox name=news> Send me the newsletter</label><p><button type=button>Boost for $49</button> <button>Submit tool</button></form>`;
+const got = {};
+let user = null, code = null;
+const mails = [];
+const server = createServer(async (q, s) => {
+  const u = new URL(q.url, 'http://x'); let body = ''; for await (const c of q) body += c;
+  const f = Object.fromEntries(new URLSearchParams(body)); const send = (h) => (s.setHeader('content-type', 'text/html'), s.end(h)); const go = (l) => s.writeHead(303, { location: l }).end();
+  const post = q.method === 'POST';
+  if (post) got[u.pathname] = f;
+  switch (u.pathname) {
+    case '/plain': return post ? send(page('Done', '<p>Thank you! We will review your tool within 3 days.</p>')) : send(page('Submit your tool', FORM()));
+    case '/select': return post ? send(page('Done', '<p>Your listing has been submitted.</p>')) : send(page('Submit', FORM('<p><label>Category * <select name=c required><option value="">Select one<option>Marketing<option>Developer Tools<option>Cooking</select></label><p><label><input type=checkbox required name=ok> I agree to the terms *</label>')));
+    case '/captcha': return send(page('Submit', FORM('<div class="g-recaptcha" style="width:300px;height:70px">robot?</div>')));
+    case '/paid': return send(page('Submit', '<form><p><label>Tool name <input name=n></label><p><label>Website <input type=url name=u></label><p><button>Pay $29 and submit</button></form>'));
+    case '/silent': return send(page('Submit', FORM()));
+    case '/picky': return post ? send(page('Submit', `<p>The description is too short. Please enter at least 5000 characters.</p>${FORM()}`)) : send(page('Submit', FORM()));
+    case '/asks': return send(page('Submit', FORM('<p><label>Annual revenue in USD * <input name=r required></label>')));
+    case '/oauth': return send(page('Sign in', '<button>Continue with Google</button><button>Continue with GitHub</button>'));
+    case '/home': return send(page('A directory', '<p>Welcome to the best directory of software on the web, with thousands of tools.</p><a href="/plain">Submit your tool</a> <a href="/about">About</a>'));
+    case '/member': if (!user) return go('/signup'); return post ? send(page('Done', '<p>Submission received. It is pending review.</p>')) : send(page('Add your product', FORM()));
+    case '/signup': if (post) { code = '482913'; mails.push({ at: Date.now(), links: [], codes: [code], email: f.e }); return go('/code'); } return send(page('Create your account', '<form method=post><p><label>Email <input type=email name=e required></label><p><label>Password <input type=password name=p required></label><p><label>Confirm password <input type=password name=p2 required></label><p><button>Create account</button></form><button>Continue with Google</button>'));
+    case '/code': if (post) { if (f.c === code) { user = 1; return go('/dash'); } return send(page('Enter the code', 'invalid code')); } return send(page('Enter the code', '<p>We sent a code to your email.</p><form method=post><label>Verification code <input name=c maxlength=6></label><button>Verify</button></form>'));
+    case '/taken': return post ? send(page('Create your account', '<p>An account with this email already exists.</p><form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>')) : send(page('Create your account', '<form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>'));
+    default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
+  }
+}).listen(0, '127.0.0.1');
+await new Promise((r) => server.once('listening', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const browser = local('autotest');
+const facts = { name: 'Acme & "Sons"', url: 'https://acme.test/', tagline: 'Invoices that chase themselves, politely, until the money is in', short_description: 'Invoices that chase themselves.', description: 'Acme sends invoices and follows up.\nIt stops when they are paid.', categories: 'invoicing, saas' };
+const run = (path, ask = async (_a, open, keys) => pick({ fields: open.flatMap((x) => (x.options ? [{ n: x.n, option: 'Developer Tools' }] : [{ n: x.n, fact: 'invented_fact' }])) }, open, keys)) =>
+  submit({ browser, url: base + path, facts, about: 'Acme', ask, settleMs: 350, mail: async () => mails.at(-1) ?? null, account: { email: 'go-1@in.submitfleet.com', username: 'go1', password: 'pw-A7!xxxxxxx', known: false } });
+let bad = 0;
+const expect = async (path, status, check = () => true) => {
+  const r = await run(path).catch((e) => ({ status: 'threw', reason: e.message }));
+  const ok = r.status === status && check(r, got[path]);
+  if (!ok) bad++;
+  console.log(ok ? 'ok  ' : 'BAD ', path, r.status, r.confirmation ?? r.reason ?? '', ok ? '' : JSON.stringify(got[path]));
+};
+await expect('/plain', 'submitted', (r, f) => f.n === facts.name && f.u === facts.url && f.t.length <= 50 && f.d.replace(/\r/g, '') === facts.description && !f.news && /Thank you/.test(r.confirmation) && Object.keys(r.recipe.map).length >= 4);
+await expect('/select', 'submitted', (_r, f) => f.c === 'Developer Tools' && f.ok);
+await expect('/captcha', 'needs_human', (r) => r.outlook === 'captcha');
+await expect('/paid', 'skipped', (r) => r.outlook === 'paid');
+await expect('/silent', 'unconfirmed');
+await expect('/picky', 'needs_human', (r) => /too short/i.test(r.reason));
+await expect('/asks', 'needs_human', (r) => /revenue/i.test(r.reason) && !got['/asks']);
+await expect('/oauth', 'needs_human', (r) => r.outlook === 'sso');
+await expect('/home', 'submitted');
+await expect('/member', 'submitted', (_r, f) => f.n === facts.name && got['/signup'].e === 'go-1@in.submitfleet.com' && got['/signup'].p === got['/signup'].p2);
+await expect('/taken', 'needs_human', (r) => /already exists/.test(r.reason));
+server.close();
+console.log(bad ? `${bad} failed` : 'all good');
+process.exit(bad ? 1 : 0);

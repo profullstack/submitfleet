@@ -454,4 +454,52 @@ CREATE INDEX invite_acceptances_inviter ON invite_acceptances (inviter_id, statu
   UNIQUE (product_id, directory)
 )`,
   },
+  {
+    // Automatic submission for Pro customers (src/auto.ts).
+    version: 9,
+    sql: `CREATE TABLE auto_settings (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  consent_by TEXT NOT NULL,
+  consent_at TEXT NOT NULL,
+  mailbox TEXT NOT NULL UNIQUE,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE auto_runs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  campaign_id TEXT NOT NULL,
+  intent_id TEXT NOT NULL UNIQUE,
+  destination_id TEXT NOT NULL REFERENCES destinations(id),
+  status TEXT NOT NULL,
+  reason TEXT,
+  confirmation TEXT,
+  listing_url TEXT,
+  view_url TEXT,
+  worker TEXT NOT NULL,
+  lease_expires_at TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX auto_runs_workspace ON auto_runs (workspace_id, started_at);
+
+CREATE UNIQUE INDEX auto_runs_one_at_a_time ON auto_runs (workspace_id) WHERE status = 'running';
+
+CREATE TABLE directory_memory (
+  destination_id TEXT PRIMARY KEY REFERENCES destinations(id),
+  outlook TEXT,
+  outlook_at TEXT,
+  recipe_json TEXT
+);
+
+CREATE TABLE directory_accounts (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  destination_id TEXT NOT NULL REFERENCES destinations(id),
+  email TEXT NOT NULL,
+  username TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, destination_id)
+)`,
+  },
 ];

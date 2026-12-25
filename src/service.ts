@@ -20,6 +20,7 @@ import { Worker } from './worker.js';
 import { LOCKED_MESSAGE, Vaults } from './vault.js';
 import { Rewards, rewardsDbPath } from './rewards.js';
 import * as listings from './listings.js';
+import { Auto, autoFromEnv, type AutoConfig } from './auto.js';
 import { Billing, billingFromEnv, type BillingConfig } from './billing.js';
 import { dataDir } from './config.js';
 import * as ws from './workspaces.js';
@@ -43,6 +44,8 @@ export interface SubmitFleetConfig {
   publicFetch?: typeof fetch;
   /** What is charged for; read from the environment when left out. */
   billing?: BillingConfig;
+  /** Automatic submission; read from the environment when left out. */
+  auto?: AutoConfig;
   /** Workspaces whose products' listings are public at /badges/<host>.json, comma separated. */
   badgeWorkspaces?: string;
   /** Customer webhook delivery: fetch and the URL guard (tests, self-hosts on a LAN). */
@@ -152,6 +155,11 @@ export class SubmitFleet {
   private rewardsInstance: Rewards | null = null;
 
   /** Credit codes, the Pro plan and invites (opened on first use). */
+  private autoInstance?: Auto;
+  get auto(): Auto {
+    return (this.autoInstance ??= new Auto(this.db, () => this.billing, this.config.auto ?? autoFromEnv(), this.now));
+  }
+
   private billingInstance?: Billing;
   get billing(): Billing {
     return (this.billingInstance ??= new Billing(this.db, () => this.rewards, this.config.billing ?? billingFromEnv(), this.now));

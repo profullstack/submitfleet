@@ -609,7 +609,7 @@ async function campaignPage(id) {
     pageHead(`${p.name} launch`, `${items.length} destinations · started ${when(c.created_at)}`,
       h('button', { class: 'btn sm', type: 'button', onclick: async () => copy(await api(`/reports/${id}?format=markdown`), 'Report copied as Markdown') }, 'Copy Markdown'),
       exportBtn('csv', 'CSV'), exportBtn('json', 'JSON')),
-    progress, h('div', { class: 'section-title' }), tabs, listEl);
+    progress, await autoCard(), h('div', { class: 'section-title' }), tabs, listEl);
 }
 
 // ── Destinations ──
@@ -692,7 +692,7 @@ async function settingsPage() {
       } }, 'Save profile'))));
 
   // Plan + "Have a code?"
-  root.append(h('div', { class: 'section-title', id: 'code' }, 'Plan'), await planCard());
+  root.append(h('div', { class: 'section-title', id: 'code' }, 'Plan'), await planCard(), h('div', { class: 'section-title' }, 'Automatic submission'), await autoCard());
 
   // Passkeys
   const pkList = h('div', { class: 'list' }, me.passkeys.length ? me.passkeys.map((k) => h('div', { class: 'item' }, h('span', {}, '🔑'),
@@ -835,6 +835,36 @@ async function webhooksCard() {
     shown, h('div', { class: 'list' }, rows), h('div', { class: 'card' }, form));
 }
 
+// ── Automatic submission ──
+const RUN = { submitted: ['Submitted', 'green'], unconfirmed: ['Check it', 'amber'], needs_human: ['Your turn', 'amber'], skipped: ['Skipped', ''], failed: ['Failed', 'red'] };
+async function autoCard() {
+  const box = h('div', { class: 'card stack', id: 'auto' });
+  const draw = (a) => {
+    if (!a.available) return box.replaceChildren(h('p', { class: 'muted' }, 'Automatic submission is not running on this server.'));
+    const agree = h('input', { type: 'checkbox', id: 'auto-agree' });
+    const set = async (enabled) => {
+      try { draw(await api('/auto', { method: 'PUT', body: JSON.stringify({ enabled, consent: agree.checked }) })); toast(enabled ? 'On. We start with your oldest open campaign.' : 'Off'); } catch (e) { toast(e.message); }
+    };
+    const intro = h('p', {}, h('b', {}, 'We submit for you. '), `A browser of your own, rented on c0mpute, opens each directory, fills in the form with the details you approved, and confirms by email where a site asks for it. Up to ${a.per_period} directories every ${a.period_days} days.`);
+    const limits = h('p', { class: 'muted small' }, 'Some directories will still need you: those with a CAPTCHA, or that only let you sign in with Google or GitHub. We never pay for a listing. A submission counts as done only when the directory says so.');
+    if (!a.pro) return box.replaceChildren(intro, limits, h('div', { class: 'btn-row' }, upgradeButton('Get Pro')));
+    const rows = a.runs.map((r) => h('div', { class: 'item' }, h('img', { class: 'fav', src: `/d/${r.slug}/icon`, alt: '', loading: 'lazy' }),
+      h('div', {}, h('div', { class: 'title' }, r.name), h('div', { class: 'sub' }, r.confirmation ? `They said: “${r.confirmation}”` : r.reason || '')),
+      h('div', { class: 'btn-row' }, h('span', { class: `pill ${(RUN[r.status] || ['', ''])[1]}` }, (RUN[r.status] || [r.status])[0]), r.listing_url ? h('a', { href: r.listing_url, target: '_blank', rel: 'noopener noreferrer' }, 'open') : null)));
+    box.replaceChildren(intro, limits,
+      ...(a.enabled
+        ? [h('p', {}, h('span', { class: 'pill green' }, 'On'), ` ${a.used} of ${a.per_period} used, ${a.left} left.`),
+          ...a.now.map((n) => h('div', { class: 'notice info' }, `Working on ${n.name}. `, n.view_url ? h('a', { href: n.view_url, target: '_blank', rel: 'noopener noreferrer' }, 'Watch it live') : null)),
+          h('p', { class: 'muted small' }, `Directory accounts are made with ${a.mailbox}. Mail to it is passed on to you, so you can take over any of them with "forgot password".`),
+          h('div', { class: 'btn-row' }, h('button', { class: 'btn', type: 'button', onclick: () => set(false) }, 'Turn off'))]
+        : [h('label', { class: 'small', for: 'auto-agree' }, agree, ' SubmitFleet may submit my approved products, create accounts on directories for me and accept their terms to do it.'),
+          h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', onclick: () => set(true) }, 'Submit for me'))]),
+      ...(rows.length ? [h('div', { class: 'list' }, rows)] : []));
+  };
+  draw(await api('/auto'));
+  return box;
+}
+
 // ── Plan and credit codes ──
 const longDate = (iso) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 async function planCard() {
@@ -848,7 +878,7 @@ async function planCard() {
   const buy = plan.billing
     ? h('div', { class: 'stack' },
         paid && !plan.pro_active ? h('div', { class: 'notice info' }, 'Thanks. Pro starts as soon as the payment confirms, usually within a few minutes. Reload to check.') : null,
-        h('p', {}, h('b', {}, `Pro: $${plan.price_usd} for ${plan.price_days} days. `), 'Every submission prepared, for all your products. It does not renew by itself.'),
+        h('p', {}, h('b', {}, `Pro: $${plan.price_usd} for ${plan.price_days} days. `), 'We submit to directories for you, and every other submission is prepared. For all your products. It does not renew by itself.'),
         plan.pro_active ? null : h('p', { class: 'muted small' }, `${plan.free_left} of ${plan.free_submissions} free submissions left.`),
         h('div', { class: 'btn-row' }, upgradeButton(plan.pro_active ? `Add ${plan.price_days} days` : 'Get Pro'), h('span', { class: 'muted small' }, 'Any coin or PayPal, through CoinPay.')))
     : null;
