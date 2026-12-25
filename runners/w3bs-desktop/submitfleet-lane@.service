@@ -4,6 +4,7 @@ Description=SubmitFleet: TronBrowser lane %i filling directory forms
 [Service]
 # The openssh agent socket can hang without answering, and ssh then waits forever (2026-12-25).
 UnsetEnvironment=SSH_AUTH_SOCK
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 Nice=10
 MemoryMax=4G
 ExecStart=%h/.local/share/mise/shims/node %h/submitfleet-runner/tron/lanes.mjs %i
