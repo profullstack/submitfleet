@@ -32,6 +32,10 @@ const server = createServer(async (q, s) => {
     case '/enter': user = 1; return go('/magic');
     case '/import': return post ? go('/details') : send(page('Submit', '<form method=post><label>Product URL <input name=u type=url></label><button>Continue</button></form>'));
     case '/details': return post ? send(page('Done', '<p>Thanks! Your product is in the review queue.</p>')) : send(page('Details', `<style>.x{position:fixed;inset:0;background:#0008}</style><div class=x id=onetrust-consent-sdk><button>Accept all</button></div>${FORM().replace('<button>Submit tool', '<button id=go disabled>Submit tool')}<script>document.querySelector('[name=d]').oninput=()=>{go.disabled=false}</script>`));
+    case '/plans-form': return post ? go('/p/acme-sons/plans') : send(page('Submit', FORM()));
+    case '/p/acme-sons/plans': return send(page('Pick a plan for Acme & "Sons"', '<button>Pro launch $49</button> <a href="/p/acme-sons">Continue with free</a>'));
+    case '/p/acme-sons': return send(page('Acme & "Sons"', '<p>Invoices that chase themselves. Visit website. Upvote.</p>'));
+    case '/late': return post ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', FORM().replace('<button>Submit tool', '<button id=go disabled>Submit tool') + '<script>setTimeout(()=>{go.disabled=false},900)</script>'));
     case '/taken': return post ? send(page('Create your account', '<p>An account with this email already exists.</p><form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>')) : send(page('Create your account', '<form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>'));
     default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
   }
@@ -59,6 +63,8 @@ await expect('/asks', 'needs_human', (r) => /revenue/i.test(r.reason) && !got['/
 await expect('/oauth', 'needs_human', (r) => r.outlook === 'sso');
 await expect('/home', 'submitted');
 await expect('/member', 'submitted', (_r, f) => f.n === facts.name && got['/signup'].e === 'go-1@in.submitfleet.com' && got['/signup'].p === got['/signup'].p2);
+await expect('/plans-form', 'submitted', (r) => r.listing_url === base + '/p/acme-sons');
+await expect('/late', 'submitted');
 user = null;
 await expect('/magic', 'submitted', (_r, f) => got['/details']?.n === facts.name && got['/import'].u === facts.url && !got['/mail-login'].nl);
 await expect('/taken', 'needs_human', (r) => /already exists/.test(r.reason));

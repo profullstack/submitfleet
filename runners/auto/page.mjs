@@ -154,6 +154,18 @@ export function confirmation(before, after) {
   }
   return null;
 }
+/** The page the directory made for the product: its name in the address and at the top, where neither was before. */
+export function ownPage(before, after, name) {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const path = (u) => decodeURIComponent(new URL(u).pathname).toLowerCase();
+  if (slug.length < 3 || !path(after.url).split('/').some((s) => s === slug || s.startsWith(`${slug}-`)) || path(before.url).includes(slug)) return null;
+  if (!`${after.title} ${after.text.slice(0, 3000)}`.toLowerCase().includes(name.toLowerCase())) return null;
+  const u = new URL(after.url);
+  return `${u.origin}${u.pathname.replace(/\/(plans?|pricing|edit|success|done|share|badge|dashboard|settings|upgrade|checkout)\/?$/i, '')}`;
+}
+/** The free way on, where a plan has to be picked after the form. */
+export const freeWay = (p, seen) => p.buttons.find((b) => !b.off && !seen.has(`${p.url}|${b.text}`) && has(/\bfree\b|no,? thanks|skip|maybe later|not now|continue without/i, b.text) && !has(/free (tools?|trial|seo|guide)|\$[1-9]/i, b.text)) ?? null;
+
 /** What the form complains about, if it does. */
 export function complaints(before, after) {
   const bad = after.fields.filter((f) => f.bad).map((f) => f.label || f.name);
