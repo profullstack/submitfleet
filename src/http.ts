@@ -133,6 +133,13 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     const ready = checks.find((x) => x.check === 'database')?.ok === true;
     return c.json({ ready, checks }, ready ? 200 : 503);
   });
+  // The listings of one of our sites, for its footer.
+  app.get('/badges/:file{[A-Za-z0-9.-]+\\.json}', async (c) => {
+    c.header('access-control-allow-origin', '*');
+    c.header('cache-control', 'public, max-age=300, stale-while-revalidate=86400');
+    const site = c.req.param('file').replace(/\.json$/, '');
+    return c.json({ site, listings: await fleet.siteBadges(site) });
+  });
   // CoinPay tells us about payments here; the signature is over the raw body.
   app.post('/hooks/coinpay', async (c) => c.json(await fleet.billing.webhook(await c.req.text(), c.req.header('x-coinpay-signature'))));
   // The house npm-CLI installer (w3bs.org template): brings its own Node when the machine has none.
@@ -231,6 +238,15 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   api.delete('/products/:id', async (c) => {
     await fleet.productDelete(A(c), c.req.param('id'));
     return c.json({ deleted: c.req.param('id'), remote_listings_deleted: false });
+  });
+  api.get('/products/:id/listings', async (c) => c.json(await fleet.listingList(A(c), c.req.param('id'))));
+  api.post('/products/:id/listings', async (c) => {
+    const b = await body(c, z.object({ url: z.string().url().max(1000), name: z.string().max(80).optional(), badge_url: z.string().url().max(1000).optional() }));
+    return c.json(await fleet.listingAdd(A(c), c.req.param('id'), b), 201);
+  });
+  api.delete('/products/:id/listings/:listing', async (c) => {
+    await fleet.listingRemove(A(c), c.req.param('id'), c.req.param('listing'));
+    return c.json({ removed: c.req.param('listing') });
   });
   api.post('/products/:id/approve-facts', async (c) => c.json(await fleet.productApproveFacts(A(c), c.req.param('id'))));
 

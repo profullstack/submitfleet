@@ -19,6 +19,7 @@ import { loadSecretKey, newId, nowIso, SubmitFleetError } from './util.js';
 import { Worker } from './worker.js';
 import { LOCKED_MESSAGE, Vaults } from './vault.js';
 import { Rewards, rewardsDbPath } from './rewards.js';
+import * as listings from './listings.js';
 import { Billing, billingFromEnv, type BillingConfig } from './billing.js';
 import { dataDir } from './config.js';
 import * as ws from './workspaces.js';
@@ -42,6 +43,8 @@ export interface SubmitFleetConfig {
   publicFetch?: typeof fetch;
   /** What is charged for; read from the environment when left out. */
   billing?: BillingConfig;
+  /** Workspaces whose products' listings are public at /badges/<host>.json, comma separated. */
+  badgeWorkspaces?: string;
   /** Customer webhook delivery: fetch and the URL guard (tests, self-hosts on a LAN). */
   webhooks?: { fetch?: typeof fetch; guard?: GuardOptions };
 }
@@ -372,6 +375,23 @@ export class SubmitFleet {
   };
 
   // ── Assisted submissions ──
+  // ── Where a product is listed ──
+  listingList = async (a: Actor, productId: string) => {
+    await products.requireProduct(this.db, a.workspaceId, productId);
+    return listings.productListings(this.db, productId);
+  };
+  listingAdd = async (a: Actor, productId: string, i: { url: string; name?: string; badge_url?: string }) => {
+    ws.requireOwner(a);
+    await products.requireProduct(this.db, a.workspaceId, productId);
+    return listings.addListing(this.db, a.workspaceId, productId, i, this.config.publicFetch);
+  };
+  listingRemove = async (a: Actor, productId: string, id: string) => {
+    ws.requireOwner(a);
+    await listings.removeListing(this.db, a.workspaceId, productId, id);
+  };
+  siteBadges = (host: string) =>
+    listings.siteBadges(this.db, host, (this.config.badgeWorkspaces ?? process.env.SUBMITFLEET_BADGE_WORKSPACES ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+
   submissionKit = async (a: Actor, id: string) => {
     const i = await ledger.getIntent(this.db, a.workspaceId, id);
     // What was already submitted can always be read back; preparing a new one is what is paid for.

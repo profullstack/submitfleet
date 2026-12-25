@@ -439,4 +439,19 @@ CREATE INDEX invite_acceptances_inviter ON invite_acceptances (inviter_id, statu
   PRIMARY KEY (workspace_id, intent_id)
 )`,
   },
+  {
+    // Where each product is listed, for its own site's footer (src/listings.ts).
+    version: 8,
+    sql: `CREATE TABLE product_listings (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  directory TEXT NOT NULL,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  badge_url TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (product_id, directory)
+)`,
+  },
 ];
