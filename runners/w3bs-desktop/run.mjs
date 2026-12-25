@@ -144,7 +144,15 @@ async function openBrowser(url) {
   if (OS === 'tron') {
     // A new browser for every directory: no dialog, cookie or tab of the last one is left.
     try { tron('close'); } catch { /* none open */ }
-    try { tron('goto', url); } catch (e) { log(`  first load: ${String(e.stderr ?? e.message).trim().split('\n')[0].slice(0, 160)}`); }
+// The closing browser needs a moment to let go of its profile, or the next one dies with it.
+    for (let i = 0; ; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try { tron('goto', url); break; } catch (e) {
+        if (i < 2 && /browser|session/i.test(String(e.stderr))) continue;
+        log(`  first load: ${String(e.stderr ?? e.message).trim().split('\n')[0].slice(0, 160)}`);
+        break;
+      }
+    }
     return;
   }
   if (OS === 'vnc') {
@@ -246,7 +254,7 @@ const EXTRA = o.facts ? Object.entries(JSON.parse(readFileSync(o.facts, 'utf8'))
 const HOST_HOWTO = `First call desktop_status, then task_begin. Prefer the browser_* tools (Chrome's DevTools is on 127.0.0.1:9222): read the page as text, click and fill fields through them; fall back to desktop_screenshot / mouse_* / keyboard_* naming the Chrome window when they cannot reach something. Observe again after each step. End with task_end.
 On macOS, Chrome password fields turn on Secure Keyboard Entry, which blocks OS keystrokes: fill passwords through the browser tools. Dismiss notification banners that cover the page.`;
 const TRON_HOWTO = `Use only the browser_* tools (TronBrowser); the page is already open. browser_snapshot with interactive true lists what can be acted on, each with a ref such as @e3; act by ref with browser_fill, browser_click, browser_select, browser_check. Refs belong to one page: snapshot again after it changes. Use browser_goto for another address and browser_wait for something slow. If a click is covered, close the cookie banner or dialog in front first (reject optional cookies). Before you submit, snapshot the form and check that each field holds what you meant.
-Where a logo or icon file must be uploaded, use browser_upload with exactly ${join(DIR, 'logos')}/<product>.png, where <product> is the product name in lower case. No other file can be uploaded.`;
+Where a logo or icon file must be uploaded, use browser_upload with exactly ${join(DIR, 'logos')}/<product>.png, and where a product screenshot is asked for, <product>-screenshot.png in the same folder; <product> is the product name in lower case. No other file can be uploaded.`;
 const VNC_HOWTO = `Call screenshot first. You see and use the desktop only through the desktop tools: click and fill by the pixel coordinates of the latest screenshot; click, fill, key and scroll return the new screen. Use open_url to go to another address. Never open a terminal, the desktop's menus or another program.
 The connection is slow: if a page looks half loaded, call wait. After filling fields, check on the screen that each holds exactly what you meant, and scroll to see the whole form before you submit. Only plain keyboard characters can be typed. Dismiss cookie banners that cover the page (reject optional cookies when offered).`;
 
