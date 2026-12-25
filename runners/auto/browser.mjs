@@ -31,7 +31,7 @@ export function c0mpute({ key, base = 'https://c0mpute.com', fetch: f = fetch })
     driver: (id) => makeDriver(async (cmd) => {
       const j = await call('POST', `/rentals/${id}/browser`, { commands: [cmd] });
       const s = j.steps?.[0] ?? {};
-      if (!s.ok) throw Object.assign(new Error(s.error ?? 'browser error'), { code: s.code });
+      if (!s.ok) throw Object.assign(new (s.code === 'disconnected' ? BrowserGone : Error)(s.error ?? 'browser error'), { code: s.code });
       return s.data?.result ?? s.text;
     }),
   };
