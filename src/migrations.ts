@@ -507,4 +507,9 @@ CREATE TABLE directory_accounts (
     version: 10,
     sql: `ALTER TABLE product_listings ADD COLUMN attrs_json TEXT`,
   },
+  {
+    // Where a directory's mail goes: NULL = the owner's sign-in email, '' = nowhere, else that address.
+    version: 11,
+    sql: `ALTER TABLE auto_settings ADD COLUMN forward_to TEXT`,
+  },
 ];

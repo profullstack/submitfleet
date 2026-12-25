@@ -125,6 +125,21 @@ describe('automatic submission', () => {
     expect(mails[0]!.html).toContain('&lt;b&gt;hi');
     expect((await worker('/mail', { to: 'go-x@in.submitfleet.com', from: 'x', subject: 's', text: 't' })).body.forwarded).toBe(false);
   });
+  it('sends a directory\'s mail where the owner chose, or nowhere', async () => {
+    const a = await customer('a', 1);
+    const { mailbox } = await h.fleet.auto.set(a, true, true);
+    const mail = () => worker('/mail', { to: mailbox, from: 'x@dir.example', subject: 'Hi', text: 't' });
+    expect((await h.fleet.auto.setForward(a, 'Bot@Acme.test')).forward_to).toBe('bot@acme.test');
+    expect((await mail()).body.forwarded).toBe(true);
+    expect(mails.at(-1)).toMatchObject({ to: 'bot@acme.test' });
+    await h.fleet.auto.setForward(a, '');
+    const n = mails.length;
+    expect((await mail()).body.forwarded).toBe(false);
+    expect(mails.length).toBe(n);
+    await h.fleet.auto.setForward(a, null);
+    expect((await mail()).body.forwarded).toBe(true);
+    expect(mails.at(-1)).toMatchObject({ to: 'a@acme.test' });
+  });
   it('an admin pays nothing and has no limit, in their own workspace only', async () => {
     const a = await customer('a', 5, false);
     const b = await customer('b', 1, false);

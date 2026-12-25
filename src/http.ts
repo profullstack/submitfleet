@@ -212,8 +212,9 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   worker.post('/mail', async (c) => {
     const b = await body(c, z.object({ to: z.string().max(200), from: z.string().max(300), subject: z.string().max(500), text: z.string().max(20_000) }));
     const owner = await fleet.auto.mailboxOwner(b.to);
-    if (owner) await (opts.mailer ?? (async () => {}))(directoryMail(owner.email, b));
-    return c.json({ forwarded: Boolean(owner) });
+    const to = owner?.email || null;
+    if (to) await (opts.mailer ?? (async () => {}))(directoryMail(to, b));
+    return c.json({ forwarded: Boolean(to) });
   });
   app.route('/worker/v1', worker);
 
@@ -250,6 +251,11 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   api.put('/auto', async (c) => {
     const b = await body(c, z.object({ enabled: z.boolean(), consent: z.boolean().optional() }));
     return c.json(await fleet.auto.set(A(c), b.enabled, b.consent === true));
+  });
+  // PUT /api/v1/auto/forward {to}: null = the owner's email, '' = keep it, or an address.
+  api.put('/auto/forward', async (c) => {
+    const b = await body(c, z.object({ to: z.union([z.string().email().max(200), z.literal(''), z.null()]) }));
+    return c.json(await fleet.auto.setForward(A(c), b.to));
   });
   api.post('/billing/checkout', async (c) => {
     const u = await person(c);
