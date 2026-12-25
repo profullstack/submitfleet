@@ -53,6 +53,8 @@ const CFG = join(HOME, '.config', 'submitfleet-runner');
 const DIR = join(HOME, 'submitfleet-runner');
 const EVID = join(DIR, 'evidence');
 mkdirSync(EVID, { recursive: true });
+const EMPTY = join(DIR, 'empty');
+mkdirSync(EMPTY, { recursive: true });
 const readCfg = (f) => (existsSync(join(CFG, f)) ? readFileSync(join(CFG, f), 'utf8').trim() : null);
 const SF_KEY = readCfg('submitfleet.key');
 if (!SF_KEY) throw new Error(`${CFG}/submitfleet.key is missing (an owner key for the campaign's workspace)`);
@@ -295,22 +297,20 @@ function runAgent(text, mcp) {
   return new Promise((resolve) => {
     const allowed = [OS === 'vnc' ? 'mcp__desktop__*' : 'mcp__w3bs-desktop__*', `Bash(node ${INBOX}:*)`];
     const args = ['-p', text, '--mcp-config', mcp, '--strict-mcp-config', '--allowedTools', ...allowed, '--model', o.model, '--max-turns', '120', '--output-format', 'json'];
-    let cwd = CFG;
+    // The agent reads strangers' pages on a machine with our keys on it. Of Claude Code's own tools it
+    // gets Bash for the inbox command alone, none of the owner's settings, and an empty folder.
+    args.push('--tools', 'Bash', '--setting-sources', '', '--permission-mode', 'default');
     if (OS === 'tron') {
-      // The agent reads strangers' pages on a machine with our keys on it. Of Claude Code's own tools it
-      // gets Bash for the inbox command alone, none of the owner's settings, and an empty folder; the
-      // browser tools that run scripts or touch files are off, and upload is held to the logos folder.
+      // The browser tools that run scripts or touch files are off, and upload is held to the logos folder.
       const T = 'mcp__tron__browser_';
       const hook = `node ${join(HERE, 'upload-guard.mjs')} ${join(DIR, 'logos')}`;
       args.splice(args.indexOf('--allowedTools') + 1, allowed.length, 'mcp__tron__*', allowed[1]);
-      args.push('--disallowedTools', `${T}eval`, `${T}batch`, `${T}screenshot`, '--tools', 'Bash', '--setting-sources', '', '--permission-mode', 'default',
+      args.push('--disallowedTools', `${T}eval`, `${T}batch`, `${T}screenshot`,
         '--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: `${T}upload`, hooks: [{ type: 'command', command: hook }] }] } }));
-      cwd = join(DIR, 'empty');
-      mkdirSync(cwd, { recursive: true });
     }
     const env = { ...process.env, SF_INBOX_ACCOUNT: process.env.SF_INBOX_ACCOUNT ?? ACCOUNT_USER };
     if (ANTHROPIC) env.ANTHROPIC_API_KEY = ANTHROPIC;
-    const p = spawn(process.env.CLAUDE_BIN ?? 'claude', args, { cwd, env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn(process.env.CLAUDE_BIN ?? 'claude', args, { cwd: EMPTY, env, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     const t = setTimeout(() => p.kill('SIGTERM'), 20 * 60_000);
