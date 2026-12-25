@@ -61,7 +61,11 @@ function makeDriver(send) {
     fill: (n, value) => run(['fill', sel(n), value]),
     select: (n, value) => run(['select', sel(n), value]),
     check: (n) => run(['check', sel(n)]),
-    click: (n) => run(['click', sel(n)], false),
+    click: (n) => run(['click', sel(n)], false).catch((e) => {
+      // Something still lies over it: press it from the page itself, the way a keyboard would.
+      if (!/covered by|not (visible|clickable)|outside/i.test(e.message)) throw e;
+      return run(['eval', `(() => { document.querySelector('${sel(n)}').click(); return JSON.stringify(1); })()`], false);
+    }),
     press: (k) => run(['press', k], false),
   };
 }

@@ -2,6 +2,10 @@
 
 /** Runs in the page: tags each usable control with data-sf and describes it. Returns a JSON string. */
 export const READ = `(() => {
+  // Consent banners sit on top of the form. Take them out of the way without agreeing to anything.
+  for (const e of document.querySelectorAll('#onetrust-consent-sdk,#CybotCookiebotDialog,#CybotCookiebotDialogBodyUnderlay,#usercentrics-root,#didomi-host,.cky-consent-container,.cky-overlay,.fc-consent-root,#cookie-law-info-bar,.cc-window,.osano-cm-window,#termly-code-snippet-support,[id*="cookie" i][role=dialog],[class*="cookie" i][role=dialog],[aria-label*="cookie" i][role=dialog],[class*="cookie-banner" i],[class*="cookie-consent" i],[id*="cookie-banner" i],[id*="cookie-consent" i],[class*="cookieconsent" i]'))
+    if (!e.querySelector('input[type=url],input[type=password],textarea')) e.style.setProperty('display', 'none', 'important');
+  for (const e of [document.documentElement, document.body]) if (e && getComputedStyle(e).overflowY === 'hidden') e.style.setProperty('overflow', 'auto', 'important');
   const vis = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
   const txt = (e) => (e ? (e.innerText || e.textContent || '') : '').replace(/\\s+/g, ' ').trim();
   const label = (e) => {
@@ -33,14 +37,21 @@ export const READ = `(() => {
       value: ['checkbox', 'radio'].includes(type) ? (e.checked ? 'on' : '') : (e.value ?? txt(e)).slice(0, 60), option: ['checkbox', 'radio'].includes(type) ? e.value : undefined, accept: e.accept || undefined,
       options: type === 'select' ? [...e.options].map((o) => txt(o)).filter(Boolean).slice(0, 80) : undefined, form: e.form ? [...document.forms].indexOf(e.form) : -1, bad: e.getAttribute('aria-invalid') === 'true' });
   }
+  // Dropdowns made of divs and buttons: what they show is their value until one is picked.
+  for (const e of document.querySelectorAll('[role=combobox]:not(input),button[aria-haspopup=listbox],[aria-haspopup=listbox]:not(input),button[role=combobox]')) {
+    if (!vis(e) || e.disabled || e.hasAttribute('data-sf')) continue;
+    e.setAttribute('data-sf', ++n);
+    const l = label(e) || txt(e), f = e.closest('form');
+    fields.push({ n, type: 'combo', label: l.slice(0, 200), name: e.id || '', hint: txt(e).slice(0, 80), required: /\\*/.test(l), max: null, value: txt(e).slice(0, 60), form: f ? [...document.forms].indexOf(f) : -1, bad: false });
+  }
   for (const e of document.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a[href]')) {
     const t = (txt(e) || e.value || e.getAttribute('aria-label') || '').slice(0, 80);
-    if (!t || !vis(e) || e.disabled) continue;
+    if (!t || !vis(e) || e.hasAttribute('data-sf')) continue;
     const link = e.tagName === 'A' ? e.href : null;
     if (link && !/submit|add|list|post|sign|log ?in|register|join|get started|continue|free|account|launch/i.test(t)) continue;
     e.setAttribute('data-sf', ++n);
-    buttons.push({ n, text: t, link, submit: e.type === 'submit', form: e.form ? [...document.forms].indexOf(e.form) : -1 });
-    if (buttons.length > 60) break;
+    buttons.push({ n, text: t, link, submit: e.type === 'submit', off: Boolean(e.disabled || e.getAttribute('aria-disabled') === 'true'), form: e.form ? [...document.forms].indexOf(e.form) : -1 });
+    if (buttons.length > 90) break;
   }
   const frames = [...document.querySelectorAll('iframe')].filter(vis).map((f) => f.src);
   const captcha = frames.some((s) => /recaptcha\\/(api2|enterprise)\\/anchor(?!.*size=invisible)|hcaptcha\\.com|challenges\\.cloudflare\\.com|arkoselabs|funcaptcha/i.test(s)) || [...document.querySelectorAll('.g-recaptcha:not([data-size=invisible]),.h-captcha,.cf-turnstile')].some(vis);
@@ -59,7 +70,7 @@ export function factFor(f) {
   if (has(/twitter|\bx (handle|account|profile|url|link)|@handle/, w)) return 'fact.x';
   if (has(/github/, w)) return 'fact.github';
   if (has(/linkedin/, w)) return 'fact.linkedin';
-  if (has(/video|youtube|demo|screenshot|affiliate|facebook|instagram|discord|docs|privacy|terms/, w)) return null;
+  if (has(/social|video|youtube|demo|screenshot|affiliate|facebook|instagram|discord|docs|privacy|terms/, w)) return null;
   if (f.type === 'email' || has(/e-?mail/, w)) return 'account.email';
   if (has(/user ?name|handle/, w)) return 'account.username';
   if (has(/logo|icon/, w)) return 'logo';
@@ -67,7 +78,9 @@ export function factFor(f) {
   if (has(/short desc|brief|summary/, w)) return 'short_description';
   if (f.type === 'textarea' || f.type === 'editor' ? has(/desc|about|detail|tell us|what (does|is)|overview|pitch/, w) : has(/description/, w)) return f.max && f.max <= 200 ? 'short_description' : 'description';
   if (f.type === 'url' || has(/website|web site|\burl\b|homepage|landing page|domain|\blink\b/, w)) return 'url';
-  if (has(/(your|full|first|last|founder|maker|contact|submitter|author)('s)? ?name|^name of founder/, w)) return 'fact.founder';
+  if (has(/first ?name|given name/, w)) return 'founder.first';
+  if (has(/last ?name|surname|family name/, w)) return 'founder.last';
+  if (has(/(your|full|founder|maker|contact|submitter|author)('s)? ?name|^name of founder/, w)) return 'fact.founder';
   if (has(/company|organi[sz]ation/, w)) return 'fact.company';
   if (has(/\btags?\b|keyword/, w)) return 'categories';
   if (has(/pricing|price model/, w)) return 'fact.pricing_model';
@@ -79,7 +92,7 @@ export function factFor(f) {
 
 const MONEY = /\$|€|£|\bpay\b|payment|checkout|purchase|buy|upgrade|boost|premium|sponsor|featured? (listing|spot)|skip the (line|queue)|expedite/i;
 export const isPaidButton = (t) => MONEY.test(t) && !/free|\$0\b/i.test(t);
-const OAUTH = /(continue|sign ?(in|up)|log ?in|register) (with|via|using) |^(google|github|twitter|x|linkedin|apple|microsoft)$/i;
+const OAUTH = /(continue|sign ?(in|up)|log ?in|register) (with|via|using) (?!e-?mail|password|a? ?(magic )?link|code)|^(google|github|twitter|x|linkedin|apple|microsoft)$/i;
 
 export function kind(p) {
   const pass = p.fields.filter((f) => f.type === 'password');
@@ -99,14 +112,29 @@ export function kind(p) {
 
 /** The button that sends the form the filled fields are in. */
 export function submitButton(p, filled) {
+  const own = p.buttons.filter((b) => !b.off);
   const forms = filled.map((n) => p.fields.find((f) => f.n === n)?.form).filter((x) => x !== undefined);
   const form = forms.sort((a, b) => forms.filter((x) => x === b).length - forms.filter((x) => x === a).length)[0];
   const score = (b) => {
-    if (b.link || OAUTH.test(b.text) || isPaidButton(b.text) || has(/cancel|back|reset|search|subscribe|log ?out|upload|add (another|more)|preview|close|menu/i, b.text)) return -1;
+    if (b.link || OAUTH.test(b.text) || isPaidButton(b.text) || has(/cancel|back\b|reset|search|subscribe|log ?out|upload|add (another|more)|preview|close|menu|select|choose|pick|replace|play|watch|image|bold|italic|heading|quote|toggle/i, b.text)) return -1;
+    // Beside a form of its own, only its own buttons send it.
+    if (form >= 0 && b.form !== form && own.some((x) => x.form === form && !x.link)) return -1;
     return (b.submit ? 3 : 0) + (b.form === form && form !== -1 ? 3 : 0) + (has(/submit|send|publish|list (my|your|it)|add (my|your|tool|product|startup|site)|launch/i, b.text) ? 4 : 0) + (has(/next|continue|save|create|sign ?up|register|log ?in|sign ?in|verify|confirm|get started/i, b.text) ? 2 : 0) + (has(/free/i, b.text) ? 2 : 0);
   };
-  return p.buttons.map((b) => [score(b), b]).filter(([s]) => s > 1).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
+  return own.map((b) => [score(b), b]).filter(([s]) => s > 1).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
 }
+
+/** The fields of the form that matters: a page also has search boxes and newsletter forms. */
+export function mainFields(p) {
+  const by = new Map();
+  for (const f of p.fields) by.set(f.form, [...(by.get(f.form) ?? []), f]);
+  const worth = ([form, fs]) => {
+    const around = `${fs.map((f) => f.label).join(' ')} ${p.buttons.filter((b) => b.form === form && form >= 0).map((b) => b.text).join(' ')}`;
+    return new Set(fs.map(factFor).filter(Boolean)).size * 2 + (fs.some((f) => f.type === 'password') ? 3 : 0) + (has(/submit|sign|log ?in|continue|code|link|verify/i, around) ? 1 : 0) - (has(/newsletter|subscribe|inbox|search/i, around) && fs.length < 3 ? 4 : 0);
+  };
+  return [...by.entries()].sort((a, b) => worth(b) - worth(a))[0]?.[1] ?? [];
+}
+export const OPTIONS = `(() => { let n = 9000; return JSON.stringify([...document.querySelectorAll('[role=option],[role=listbox] li,[role=menuitemradio],[cmdk-item],[data-radix-collection-item]')].filter((e) => e.getBoundingClientRect().height > 1).slice(0, 80).map((e) => { e.setAttribute('data-sf', ++n); return { n, text: (e.innerText || e.textContent).replace(/\\s+/g, ' ').trim().slice(0, 80) }; })); })()`;
 
 /** A link or button that leads toward the submission form. */
 export function wayIn(p, seen) {

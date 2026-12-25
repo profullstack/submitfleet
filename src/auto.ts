@@ -136,7 +136,7 @@ export class Auto {
            AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid'
            AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id)
            AND (m.outlook IS NULL OR m.outlook_at < ? OR m.outlook NOT IN ('captcha', 'sso', 'paid', 'no_form', 'blocked', 'community'))
-         ORDER BY (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, COALESCE(d.domain_rating, 0) DESC LIMIT 40`,
+         ORDER BY (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 40`,
         w.workspace_id, this.ago(OUTLOOK_DAYS),
       );
       for (const i of rows) {
