@@ -76,7 +76,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { await P
 
 async function lane(name) {
   let rental = null, owner = null, open = null;
-  const drop = async () => { if (rental) { held.delete(rental.id); note(); } if (rental) await clouds.stop(rental.id).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
+  const drop = async () => { if (rental) await clouds.stop(rental.id).then(() => { held.delete(rental.id); note(); }).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
   closing.push(async () => {
     // The form may be on its way, so it is not tried again; but the customer's next one need not wait for a timeout.
     if (open) await api(`/runs/${open}/finish`, { status: 'unconfirmed', reason: 'interrupted' }).catch(() => {});

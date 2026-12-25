@@ -50,8 +50,10 @@ function makeDriver(send) {
   const run = async (cmd, retry = true) => {
     for (let i = 0; ; i++) {
       try { return await send(cmd); } catch (e) {
-        if (!retry || i >= 2 || (e.code !== 'disconnected' && !/connection|closed|ended before|gone/i.test(e.message))) throw e;
-        await sleep(2500);
+        // c0mpute's own site restarts for a deploy now and then: worth half a minute.
+        const away = /c0mpute 50[234]/.test(e.message);
+        if (!retry || i >= (away ? 4 : 2) || (!away && e.code !== 'disconnected' && !/connection|closed|ended before|gone/i.test(e.message))) throw e;
+        await sleep(away ? 8000 : 2500);
       }
     }
   };
