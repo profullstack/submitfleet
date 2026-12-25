@@ -1,6 +1,6 @@
 // Files one product on one directory: read the page, fill what is asked from the approved facts, send
 // it, and believe only what the directory then says. Every way it can end is a status and a reason.
-import { complaints, confirmation, factFor, isPaidButton, kind, mainFields, OPTIONS, READ, submitButton, wayIn } from './page.mjs';
+import { complaints, confirmation, factFor, freeWay, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, submitButton, wayIn } from './page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keyOf = (f) => `${f.type}|${(f.label || f.hint || f.name).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)}`;
@@ -95,9 +95,11 @@ export async function submit(o) {
     for (const f of p.fields.filter((x) => x.type === 'radio' && !x.value)) if (/free|\$0\b|basic/i.test(`${f.label} ${f.option}`) && !/\$[1-9]/.test(f.label)) await b.check(f.n).catch(() => {});
     for (const f of p.fields.filter((x) => x.type === 'checkbox' && !x.value)) if (/agree|accept|terms|policy|guideline|confirm|i am (the|an|authorized)|own(er)? of/i.test(f.label) && !/newsletter|marketing|updates|offers|promot/i.test(f.label)) await b.check(f.n).catch(() => {});
     // Many forms only enable their button once they are filled in, so it is looked for now.
-    const now = await b.eval(READ);
+    let now = await b.eval(READ);
     const keys = new Set(filled.map((n) => keyOf(p.fields.find((f) => f.n === n))));
-    const go = submitButton(now, now.fields.filter((f) => keys.has(keyOf(f))).map((f) => f.n));
+    const find = () => submitButton(now, now.fields.filter((f) => keys.has(keyOf(f))).map((f) => f.n));
+    let go = find();
+    for (let i = 0; i < 3 && filled.length && !go; i++) { await sleep(settle); now = await b.eval(READ); go = find(); }
     return { filled, missing, go, now };
   };
 
@@ -126,6 +128,22 @@ export async function submit(o) {
     return false;
   };
 
+  /** Sent, and the directory has a page for the product: finish the free way if it offers plans, then check the page is public. */
+  const made = async (before, q) => {
+    const page = ownPage(before, q, facts.name);
+    if (!page) return null;
+    const free = freeWay(q, seen);
+    if (free) await click(free, q);
+    const after = await read();
+    const said = confirmation(before, after);
+    await b.goto(page);
+    await sleep(settle);
+    const shown = await read();
+    if (!ownPage(before, shown, facts.name) && !said) return null;
+    return end('submitted', null, { confirmation: said ?? `Page made for the product: ${shown.title}`.slice(0, 280), listing_url: page, outlook: 'works' });
+  };
+
+  let lastForm = null;
   await b.goto(o.url);
   await sleep(settle);
   for (let step = 0; step < 14; step++) {
@@ -192,6 +210,9 @@ export async function submit(o) {
       await click(go, p);
       let q = await read();
       for (let i = 0; i < 3 && !confirmation(before, q) && q.url === p.url && !complaints(before, q).length; i++) { await sleep(settle); q = await read(); }
+      lastForm = before;
+      const own = await made(before, q);
+      if (own) return own;
       const said = confirmation(before, q);
       if (said && !/check your (e-?mail|inbox)/i.test(q.text.replace(before.text, ''))) return end('submitted', null, { confirmation: said, listing_url: q.url !== p.url ? q.url : null, outlook: 'works' });
       if (said) { await verify(since); return end('submitted', null, { confirmation: said, listing_url: null, outlook: 'works' }); }
@@ -205,7 +226,15 @@ export async function submit(o) {
       continue;
     }
 
-    if (sent) return end('unconfirmed', 'the form was sent, but the site did not confirm it');
+    if (sent) {
+      const own = lastForm && (await made(lastForm, p));
+      if (own) return own;
+      const said = lastForm && confirmation(lastForm, p);
+      if (said) return end('submitted', null, { confirmation: said, listing_url: null, outlook: 'works' });
+      const free = freeWay(p, seen);
+      if (free) { await click(free, p); continue; }
+      return end('unconfirmed', 'the form was sent, but the site did not confirm it');
+    }
     const way = wayIn(p, seen, signedIn);
     if (!way) return end('needs_human', p.captcha ? 'CAPTCHA' : 'no submission form found', { outlook: p.captcha ? 'captcha' : 'no_form' });
     await click(way, p);
