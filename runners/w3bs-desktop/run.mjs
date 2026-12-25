@@ -9,22 +9,27 @@
 // --host <ssh host>  drive that machine's desktop (Linux KDE/GNOME or macOS) over ssh; the
 //                    broker's MCP (127.0.0.1:7801 there) is tunneled to --mcp-port here.
 // no --host          the old mode: the w3bs-desktop container on this machine, through ./dx.
+// --vnc <port>       a rented desktop, reached only by its screen (127.0.0.1:<port>, password in
+//                    $VNC_PASSWORD). rented.mjs rents one, sets it up and calls this.
 //
 // Still stops for a person (never bypasses): CAPTCHA / human checks, payment, SSO that would
 // need a password typed, and facts not in the kit.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { mcpHttp, Vnc } from './vnc-desktop.mjs';
 
 const { values: o } = parseArgs({
   options: {
     campaign: { type: 'string' },
     host: { type: 'string' },
+    vnc: { type: 'string' },
+    name: { type: 'string', default: 'c0mpute' },
     'mcp-port': { type: 'string', default: '17801' },
     'desktop-agent': { type: 'string', default: 'submitfleet' },
     limit: { type: 'string', default: '25' },
@@ -59,7 +64,7 @@ const [shardI, shardN] = o.shard.split('/').map(Number);
 const STATE = join(DIR, `state-${o.campaign ?? 'login'}.json`);
 const REPORT = join(DIR, `report-${o.campaign ?? 'login'}.jsonl`);
 const CREDS = join(CFG, 'credentials.json');
-const where = o.host ? `w3bs desktop on ${o.host}` : 'w3bs desktop container';
+const where = o.vnc ? `rented desktop (${o.name})` : o.host ? `w3bs desktop on ${o.host}` : 'w3bs desktop container';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // Shards share one state file, so re-read it before each write rather than trusting memory.
@@ -102,11 +107,27 @@ async function api(method, path, body) {
   return j;
 }
 
+// A shard started later than the others does not split the queue the same way, so splitting alone
+// cannot keep two desktops off one directory. Each claims an item first; the claim is a file that
+// only one of them can create, and goes stale after an agent's time limit.
+const CLAIMS = join(DIR, 'claims');
+mkdirSync(CLAIMS, { recursive: true });
+function claim(id) {
+  const file = join(CLAIMS, id);
+  try {
+    if (existsSync(file) && Date.now() - statSync(file).mtimeMs > 30 * 60_000) unlinkSync(file);
+    writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
+    return true;
+  } catch { return false; }
+}
+
 // ── Desktop host ─────────────────────────────────────────────────────────────
 const sh = (cmd) => execFileSync('ssh', ['-o', 'BatchMode=yes', o.host, cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const dxPath = join(HERE, 'dx');
 const dx = (args, detach = false) => execFileSync(dxPath, args, { env: { ...process.env, ...(detach ? { DX_DETACH: '1' } : {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-const OS = o.host ? sh('uname -s').trim() : 'container';
+let screen = null;
+const vnc = async () => (screen && !screen.closed ? screen : (screen = await Vnc.open({ port: Number(o.vnc), password: process.env.VNC_PASSWORD })));
+const OS = o.vnc ? 'vnc' : o.host ? sh('uname -s').trim() : 'container';
 // A Linux session's environment, for commands started over ssh into the logged-in desktop.
 const LINUX_ENV = 'export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus;';
 const W3 = '$HOME/.local/bin/w3bs-desktop';
@@ -115,7 +136,20 @@ const W3 = '$HOME/.local/bin/w3bs-desktop';
 const CHROME_FLAGS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --no-first-run --no-default-browser-check --password-store=basic --hide-crash-restore-bubble --disable-session-crashed-bubble --start-maximized';
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-function openBrowser(url) {
+async function openBrowser(url) {
+  if (OS === 'vnc') {
+    // Chrome is open already (rented.mjs). A new tab, then the old one is closed: no dialog of the last site is left in the way.
+    const v = await vnc();
+    await v.key('escape');
+    await v.key('ctrl+t');
+    await new Promise((r) => setTimeout(r, 1200));
+    await v.openUrl(url);
+    await v.key('ctrl+1');
+    await v.key('ctrl+w');
+    await new Promise((r) => setTimeout(r, 1500));
+    await v.key('enter'); // "Leave site?"; does nothing on a page that is still loading
+    return;
+  }
   if (OS === 'container') {
     try { dx(['sh', '-c', 'pkill -x chrome; sleep 1; true']); } catch { /* none running */ }
     dx(['google-chrome', '--no-sandbox', '--ozone-platform=wayland', ...CHROME_FLAGS.split(' '), '--user-data-dir=/home/desktop/.config/sf-chrome', url], true);
@@ -132,8 +166,12 @@ function openBrowser(url) {
   }
 }
 
-function screenshot(file) {
+async function screenshot(file) {
   try {
+    if (OS === 'vnc') {
+      writeFileSync(file, await (await vnc()).screenshot());
+      return file;
+    }
     if (OS === 'container') {
       const layout = JSON.parse(dx(['w3bs-desktop', 'layout', '--agent', o['desktop-agent'], '--json']));
       dx(['w3bs-desktop', 'screen', 'capture', '--agent', o['desktop-agent'], '--display', layout.data.displays[0].id, '--output', '/tmp/sf-evidence.png']);
@@ -153,6 +191,13 @@ function screenshot(file) {
 // small local proxy in front of the tunnel rewrites Host; that lets several hosts run side by side.
 let tunnel = null;
 async function mcpConfig() {
+  if (OS === 'vnc') {
+    const { url, token } = await mcpHttp(vnc);
+    const f = join(CFG, `mcp-${o.name}-${process.pid}.json`);
+    process.on('exit', () => { try { unlinkSync(f); } catch { /* gone */ } });
+    writeFileSync(f, JSON.stringify({ mcpServers: { desktop: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 });
+    return f;
+  }
   // Per process: a second runner for the same host must never overwrite this one's proxy port.
   const file = join(CFG, o.host ? `mcp-${o.host}-${process.pid}.json` : 'mcp.json');
   if (o.host) process.on('exit', () => { try { unlinkSync(file); } catch { /* gone */ } });
@@ -182,6 +227,11 @@ async function mcpConfig() {
 // facts the approved profile lacks that directories keep asking for. Same rule: never invented.
 const EXTRA = o.facts ? Object.entries(JSON.parse(readFileSync(o.facts, 'utf8'))).map(([label, value]) => ({ label, value })) : [];
 
+const HOST_HOWTO = `First call desktop_status, then task_begin. Prefer the browser_* tools (Chrome's DevTools is on 127.0.0.1:9222): read the page as text, click and fill fields through them; fall back to desktop_screenshot / mouse_* / keyboard_* naming the Chrome window when they cannot reach something. Observe again after each step. End with task_end.
+On macOS, Chrome password fields turn on Secure Keyboard Entry, which blocks OS keystrokes: fill passwords through the browser tools. Dismiss notification banners that cover the page.`;
+const VNC_HOWTO = `Call screenshot first. You see and use the desktop only through the desktop tools: click and fill by the pixel coordinates of the latest screenshot; click, fill, key and scroll return the new screen. Use open_url to go to another address. Never open a terminal, the desktop's menus or another program.
+The connection is slow: if a page looks half loaded, call wait. After filling fields, check on the screen that each holds exactly what you meant, and scroll to see the whole form before you submit. Only plain keyboard characters can be typed. Dismiss cookie banners that cover the page (reject optional cookies when offered).`;
+
 function prompt(kit, creds) {
   const d = kit.destination;
   const fields = [...kit.fields, ...EXTRA].map((f) => `- ${f.label}${f.max ? ` (max ${f.max} chars)` : ''}: ${f.value}`).join('\n');
@@ -197,11 +247,10 @@ Wait 20-30 seconds and run it again if nothing has arrived yet (up to 6 tries). 
 If an account already exists for that email and the password is rejected (an older run made it), use the site's "forgot password" for ${creds.email}, get the reset link with the inbox tool, set the password to exactly the one above, then sign in.
 "Continue with Google/GitHub" is allowed ONLY if Chrome is already signed in there and no password has to be typed; otherwise use email sign-up. If email sign-up is not offered at all, STOP (needs_human, "sso_only").`
     : `If submitting requires creating an account or signing in, STOP (needs_human, "account_required").`;
-  return `You are submitting a product listing to the directory "${d.name}" on the user's desktop, using the w3bs-desktop tools.
+  return `You are submitting a product listing to the directory "${d.name}" on ${OS === 'vnc' ? 'a rented desktop, using the desktop tools' : "the user's desktop, using the w3bs-desktop tools"}.
 
 Google Chrome is already open (maximized) on the submission page: ${d.submit_url}
-First call desktop_status, then task_begin. Prefer the browser_* tools (Chrome's DevTools is on 127.0.0.1:9222): read the page as text, click and fill fields through them; fall back to desktop_screenshot / mouse_* / keyboard_* naming the Chrome window when they cannot reach something. Observe again after each step. End with task_end.
-On macOS, Chrome password fields turn on Secure Keyboard Entry, which blocks OS keystrokes: fill passwords through the browser tools. Dismiss notification banners that cover the page.
+${OS === 'vnc' ? VNC_HOWTO : HOST_HOWTO}
 
 Approved facts. Never invent or guess a fact (numbers, prices, customers, dates, people, awards):
 ${fields}
@@ -226,7 +275,7 @@ Your FINAL message must be exactly one line of JSON and nothing else:
 
 function runAgent(text, mcp) {
   return new Promise((resolve) => {
-    const allowed = ['mcp__w3bs-desktop__*', `Bash(node ${INBOX}:*)`];
+    const allowed = [OS === 'vnc' ? 'mcp__desktop__*' : 'mcp__w3bs-desktop__*', `Bash(node ${INBOX}:*)`];
     const args = ['-p', text, '--mcp-config', mcp, '--strict-mcp-config', '--allowedTools', ...allowed, '--model', o.model, '--max-turns', '120', '--output-format', 'json'];
     const env = { ...process.env, SF_INBOX_ACCOUNT: process.env.SF_INBOX_ACCOUNT ?? ACCOUNT_USER };
     if (ANTHROPIC) env.ANTHROPIC_API_KEY = ANTHROPIC;
@@ -256,7 +305,7 @@ if (o.login) {
   if (!c) throw new Error(`${CFG}/login-${o.login}.json is missing`);
   const mcp = await mcpConfig();
   if (tunnel) await new Promise((r) => setTimeout(r, 2500));
-  openBrowser(c.url);
+  await openBrowser(c.url);
   await new Promise((r) => setTimeout(r, 9000));
   const text = `Sign this Chrome profile in to ${o.login} on the user's desktop, using the w3bs-desktop tools.
 Chrome is already open on ${c.url}. First call desktop_status, then task_begin; observe after each step; end with task_end.
@@ -268,8 +317,9 @@ ${c.old_password ? `If the page is a password reset form, or sign-in says the pa
 Your FINAL message must be exactly one line of JSON: {"outcome":"signed_in|needs_human|failed","reason":"short reason","password_reset":true|false}`;
   const { cost, turns, result } = await runAgent(text, mcp);
   log(`login ${o.login} on ${where}: ${result.outcome}: ${result.reason ?? ''} ($${cost.toFixed(2)}, ${turns} turns)`);
-  screenshot(join(EVID, `login-${o.login}-${o.host ?? 'container'}.png`));
+  await screenshot(join(EVID, `login-${o.login}-${o.host ?? 'container'}.png`));
   tunnel?.kill();
+screen?.close();
   process.exit(result.outcome === 'signed_in' ? 0 : 1);
 }
 
@@ -297,19 +347,20 @@ for (const item of queue) {
   if (!kit.destination.submit_url) continue;
   log(`→ ${kit.destination.name} (${kit.destination.submit_url})`);
   if (o['dry-run']) { done++; continue; }
+  if (!claim(item.id)) continue; // another desktop is on it
   const creds = o['no-accounts'] ? null : credsFor(item.destination);
-  openBrowser(kit.destination.submit_url);
+  await openBrowser(kit.destination.submit_url);
   await new Promise((r) => setTimeout(r, 9000));
   const { cost, turns, result } = await runAgent(prompt(kit, creds), mcp);
   // The desktop connection itself failed (tunnel, broker, Chrome DevTools): not this directory's
   // outcome. Record nothing and stop, so the item is retried later instead of burned as failed.
-  if (result.outcome === 'failed' && /ECONNREFUSED|refused the connection|failed to connect|desktop_unavailable|browser_unavailable/i.test(`${result.reason} ${result.notes ?? ''}`)) {
+  if (result.outcome === 'failed' && /ECONNREFUSED|refused the connection|failed to connect|desktop_unavailable|browser_unavailable|agent access is disabled|agent_access_disabled/i.test(`${result.reason} ${result.notes ?? ''}`)) {
     log(`  desktop connection failed (${result.reason}); stopping without recording`);
     process.exit(3);
   }
   if (creds) markCredsUsed(item.destination, Boolean(result.account_created));
-  const shot = screenshot(join(EVID, `${item.id}.png`));
-  const entry = { at: new Date().toISOString(), ...(prev ? { retried_at: new Date().toISOString(), previous: prev.reason } : {}), destination: item.destination, host: o.host ?? 'container', ...result, cost, turns, evidence: shot };
+  const shot = await screenshot(join(EVID, `${item.id}.png`));
+  const entry = { at: new Date().toISOString(), ...(prev ? { retried_at: new Date().toISOString(), previous: prev.reason } : {}), destination: item.destination, host: o.vnc ? o.name : o.host ?? 'container', ...result, cost, turns, evidence: shot };
   const s = record(item.id, entry, cost);
   appendFileSync(REPORT, JSON.stringify({ id: item.id, ...entry }) + '\n');
   const note = `automated (${where}): ${result.reason || ''}${result.notes ? ` | ${result.notes}` : ''}`.slice(0, 1900);
@@ -324,3 +375,4 @@ const all = Object.values(loadState().attempted);
 const count = (k) => all.filter((a) => a.outcome === k).length;
 log(`done: submitted ${count('submitted')}, needs a person ${count('needs_human')}, skipped ${count('skipped')}, failed ${count('failed')}; spent $${(loadState().spent ?? 0).toFixed(2)}`);
 tunnel?.kill();
+screen?.close();
