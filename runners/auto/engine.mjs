@@ -1,6 +1,6 @@
 // Files one product on one directory: read the page, fill what is asked from the approved facts, send
 // it, and believe only what the directory then says. Every way it can end is a status and a reason.
-import { complaints, confirmation, factFor, isPaidButton, kind, READ, submitButton, wayIn } from './page.mjs';
+import { complaints, confirmation, factFor, isPaidButton, kind, mainFields, OPTIONS, READ, submitButton, wayIn } from './page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keyOf = (f) => `${f.type}|${(f.label || f.hint || f.name).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)}`;
@@ -14,7 +14,8 @@ export async function submit(o) {
   const { browser: b, facts, account } = o;
   const log = o.log ?? (() => {});
   const settle = o.settleMs ?? 2500;
-  const values = { ...facts, 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
+  const [first, ...rest] = (facts['fact.founder'] ?? '').trim().split(/\s+/);
+  const values = { ...facts, 'founder.first': first, 'founder.last': rest.join(' '), 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
   // The product's public contact is the customer's; accounts and verification mail use the mailbox.
   const learned = { ...(o.recipe?.map ?? {}) };
   const seen = new Set();
@@ -30,9 +31,25 @@ export async function submit(o) {
   };
 
   /** Fills every field that has an answer. Returns what was filled and which required ones have none. */
-  const fill = async (p) => {
+  const fill = async (page) => {
+    const p = { ...page, fields: mainFields(page) };
     const plan = new Map(), open = [];
+    // A made-up dropdown has to be opened to know what it offers.
+    for (const f of p.fields.filter((x) => x.type === 'combo' && (PLACEHOLDER.test(x.value) || !x.value || x.required)).slice(0, 4)) {
+      try {
+        await b.click(f.n);
+        await sleep(settle / 2);
+        const list = await b.eval(OPTIONS);
+        if (!list.length) { await b.press('Escape').catch(() => {}); continue; }
+        const known = learned[keyOf(f)]?.option;
+        const asked = { ...f, options: list.map((x) => x.text) };
+        const option = asked.options.includes(known) ? known : (await o.ask(o.about, [asked], ['name'])).get(f.n)?.option;
+        if (option) { await b.click(list.find((x) => x.text === option).n); learned[keyOf(f)] = { option }; } else await b.press('Escape').catch(() => {});
+        await sleep(settle / 3);
+      } catch (e) { log(`dropdown ${f.label}: ${e.message}`); }
+    }
     for (const f of p.fields) {
+      if (f.type === 'combo') continue;
       if (f.type === 'radio' || f.type === 'checkbox') continue;
       const known = learned[keyOf(f)];
       const fact = known?.fact ?? (f.options ? null : factFor(f));
@@ -49,7 +66,7 @@ export async function submit(o) {
     for (const f of p.fields) {
       const a = plan.get(f.n);
       if (!a) {
-        if (f.required && !f.value && !['radio', 'checkbox'].includes(f.type)) missing.push(f.label || f.hint || f.name);
+        if (f.required && !f.value && !['radio', 'checkbox', 'combo'].includes(f.type)) missing.push(f.label || f.hint || f.name);
         continue;
       }
       try {
@@ -76,9 +93,15 @@ export async function submit(o) {
     // Boxes: the free plan, and agreements the form will not go without. Never a newsletter.
     for (const f of p.fields.filter((x) => x.type === 'radio' && !x.value)) if (/free|\$0\b|basic/i.test(`${f.label} ${f.option}`) && !/\$[1-9]/.test(f.label)) await b.check(f.n).catch(() => {});
     for (const f of p.fields.filter((x) => x.type === 'checkbox' && !x.value)) if (/agree|accept|terms|policy|guideline|confirm|i am (the|an|authorized)|own(er)? of/i.test(f.label) && !/newsletter|marketing|updates|offers|promot/i.test(f.label)) await b.check(f.n).catch(() => {});
-    return { filled, missing };
+    // Many forms only enable their button once they are filled in, so it is looked for now.
+    const now = await b.eval(READ);
+    const keys = new Set(filled.map((n) => keyOf(p.fields.find((f) => f.n === n))));
+    const go = submitButton(now, now.fields.filter((f) => keys.has(keyOf(f))).map((f) => f.n));
+    return { filled, missing, go, now };
   };
 
+  // dry: say what would be sent, and send nothing (probe.mjs).
+  const stop = (what, p, filled, go) => ({ status: 'dry', reason: `${what}: would press "${go?.text ?? 'nothing'}"`, map: filled.map((n) => { const f = p.fields.find((x) => x.n === n); return `${(f.label || f.hint || f.name).slice(0, 40)} <- ${learned[keyOf(f)]?.fact ?? learned[keyOf(f)]?.option ?? factFor(f)}`; }) });
   const click = async (btn, p) => { seen.add(`${p.url}|${btn.text}`); await b.click(btn.n); await sleep(settle * 1.6); };
 
   /** Opens the link, or types the code, that the directory mailed. */
@@ -125,9 +148,9 @@ export async function submit(o) {
       if ((k === 'signup' && triedSignup) || (k === 'login' && triedLogin) || mailChecks > 2) return end('needs_human', 'could not finish signing in', { outlook: 'unclear' });
       const since = Date.now() - 5000;
       if (k !== 'code') {
-        const { filled, missing } = await fill(p);
-        const go = submitButton(p, filled);
+        const { filled, missing, go } = await fill(p);
         if (missing.length || !filled.length || !go) return end('needs_human', missing.length ? `sign-up asks for: ${missing.slice(0, 3).join(', ')}` : 'could not fill the sign-up form', { outlook: 'unclear' });
+        if (o.dry) return stop(k, p, filled, go);
         if (k === 'signup') triedSignup = true; else triedLogin = true;
         await click(go, p);
         usedAccount = true;
@@ -145,13 +168,12 @@ export async function submit(o) {
 
     if (k === 'product_form') {
       if (p.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
-      const { filled, missing } = await fill(p);
+      const { filled, missing, go, now: before } = await fill(p);
       if (missing.length) return end('needs_human', `the form asks for: ${missing.slice(0, 4).join(', ')}`);
-      const go = submitButton(p, filled);
       if (!go) return end(p.buttons.some((x) => isPaidButton(x.text)) ? 'skipped' : 'needs_human', p.buttons.some((x) => isPaidButton(x.text)) ? 'only paid listings' : 'no way to send the form', { outlook: p.buttons.some((x) => isPaidButton(x.text)) ? 'paid' : 'unclear' });
+      if (o.dry) return stop('form', p, filled, go);
       if (++sent > 4) return end('unconfirmed', 'the form kept asking for more');
       const since = Date.now() - 5000;
-      const before = await b.eval(READ);
       await click(go, p);
       let q = await read();
       for (let i = 0; i < 3 && !confirmation(before, q) && q.url === p.url && !complaints(before, q).length; i++) { await sleep(settle); q = await read(); }
