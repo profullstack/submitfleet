@@ -83,7 +83,7 @@ export class Auto {
   // ── The customer's side ──
 
   async status(ws: string) {
-    const s = await one<{ enabled: number; mailbox: string; consent_at: string }>(this.db, 'SELECT enabled, mailbox, consent_at FROM auto_settings WHERE workspace_id = ?', ws);
+    const s = await one<{ enabled: number; mailbox: string; consent_at: string; forward_to: string | null }>(this.db, 'SELECT enabled, mailbox, consent_at, forward_to FROM auto_settings WHERE workspace_id = ?', ws);
     const pro = await this.billing().isPro(ws);
     const used = await this.used(ws);
     const admin = await this.billing().isAdmin(ws);
@@ -100,6 +100,8 @@ export class Auto {
       used,
       left: admin ? null : Math.max(0, this.config.perPeriod - used),
       mailbox: s?.mailbox ?? null,
+      // null: the owner's sign-in email; '': kept, not passed on; else that address.
+      forward_to: s?.forward_to ?? null,
       now: runs.filter((r) => r.status === 'running').map(({ view_url, name, started_at }) => ({ name, view_url, started_at })),
       runs: runs.filter((r) => r.status !== 'running').map(({ view_url: _v, ...r }) => r),
     };
@@ -116,6 +118,15 @@ export class Auto {
     await run(this.db, `INSERT INTO auto_settings (workspace_id, enabled, consent_by, consent_at, mailbox, updated_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id) DO UPDATE SET enabled = excluded.enabled, consent_by = excluded.consent_by, consent_at = excluded.consent_at, updated_at = excluded.updated_at`,
       a.workspaceId, enabled ? 1 : 0, a.id, now, `go-${randomBytes(6).toString('hex')}@${MAIL_DOMAIN}`, now);
+    return this.status(a.workspaceId);
+  }
+
+  /** Where directory mail to this workspace's mailbox is passed on: null = the owner's email, '' = nowhere. */
+  async setForward(a: Actor, to: string | null) {
+    if (a.role !== 'owner') throw new SubmitFleetError('owner_required', 'only the owner can change where directory mail goes');
+    const v = to === null ? null : to.trim().toLowerCase();
+    const n = await run(this.db, 'UPDATE auto_settings SET forward_to = ?, updated_at = ? WHERE workspace_id = ?', v, nowIso(this.now), a.workspaceId);
+    if (!n) throw new SubmitFleetError('invalid_state', 'turn automatic submission on first');
     return this.status(a.workspaceId);
   }
 
@@ -222,8 +233,9 @@ export class Auto {
   }
 
   /** Whose mailbox this is, and where its mail is passed on. */
+  /** Who gets a directory's mail to this address; email '' means the workspace keeps it to itself. */
   async mailboxOwner(address: string): Promise<{ workspace_id: string; email: string } | null> {
-    return one(this.db, `SELECT s.workspace_id, u.email FROM auto_settings s JOIN memberships m ON m.workspace_id = s.workspace_id AND m.role = 'owner' JOIN users u ON u.id = m.user_id WHERE s.mailbox = ? ORDER BY m.created_at LIMIT 1`, address.trim().toLowerCase());
+    return one(this.db, `SELECT s.workspace_id, COALESCE(s.forward_to, u.email) AS email FROM auto_settings s JOIN memberships m ON m.workspace_id = s.workspace_id AND m.role = 'owner' JOIN users u ON u.id = m.user_id WHERE s.mailbox = ? ORDER BY m.created_at LIMIT 1`, address.trim().toLowerCase());
   }
 }
 
