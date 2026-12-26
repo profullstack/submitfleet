@@ -380,23 +380,34 @@ function massPastePanel() {
     let noop = 0;
     const tally = () => (summary.textContent = `${done}/${urls.length} done — ${launched} launched, ${noop} no-op, ${failed} failed`);
     tally();
+    // One URL, retried on a transient gateway/network error (HTTP 5xx or a dropped connection).
+    // Re-running is idempotent: a URL that already launched comes back as "Already added", so a
+    // retry after a 502 whose work did land is reported truthfully rather than as a failure.
+    const launchOne = async (u) => {
+      let lastErr;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 700 * attempt));
+        try {
+          const { results } = await post('/products/batch', { urls: [u], include_unknown_pricing: unknown.checked });
+          return results[0] || { state: 'failed', error: 'no result' };
+        } catch (e) {
+          lastErr = e;
+          if (!/HTTP 5\d\d|Failed to fetch|NetworkError|load failed/i.test(e.message)) break;
+        }
+      }
+      return { state: 'failed', error: lastErr ? lastErr.message : 'failed' };
+    };
     let i = 0;
     const worker = async () => {
       while (i < urls.length) {
         const u = urls[i++];
         const row = rows.get(u);
         row.set('running');
-        try {
-          const { results } = await post('/products/batch', { urls: [u], include_unknown_pricing: unknown.checked });
-          const r = results[0] || { state: 'failed', error: 'no result' };
-          row.set(r.state, r);
-          if (r.state === 'launched') launched++;
-          else if (r.state === 'failed') failed++;
-          else noop++;
-        } catch (e) {
-          row.set('failed', { error: e.message });
-          failed++;
-        }
+        const r = await launchOne(u);
+        row.set(r.state, r);
+        if (r.state === 'launched') launched++;
+        else if (r.state === 'failed') failed++;
+        else noop++;
         done++;
         tally();
       }

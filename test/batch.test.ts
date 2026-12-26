@@ -3,6 +3,9 @@ import { all } from '../src/db.js';
 import { normalizeLaunchUrl } from '../src/service.js';
 import { fakeAdapter, harness, seedDestinations, type Harness } from './helpers.js';
 
+// A public IP literal: the fetch guard accepts it without a DNS lookup, so these tests stay offline.
+const PUB_IP = '93.184.216.34';
+
 let h: Harness;
 afterEach(() => h?.cleanup());
 
@@ -67,6 +70,28 @@ describe('mass paste: productBatchLaunch', () => {
     expect(out[0]!.campaign_id).toBeUndefined();
     expect(out[0]!.product_id).toBeTruthy();
   });
+
+  it('a slow or hanging logo fetch never blocks or fails the launch', async () => {
+    // The page returns instantly; every image request hangs forever. The launch must still be
+    // recorded, and the call must return well within the logo budget rather than waiting on the
+    // icon host — the regression that let a per-URL request outlast the proxy and 502.
+    const publicFetch = (async (_input: string | URL, init?: RequestInit) => {
+      const accept = String((init?.headers as Record<string, string> | undefined)?.accept ?? '');
+      if (accept.includes('image')) return new Promise<Response>(() => {}); // hang
+      return new Response(`<title>Acme - a demo</title><link rel="icon" href="http://${PUB_IP}/icon.png">`, { headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch;
+    h = await harness([fakeAdapter()], { publicFetch });
+    await seedDestinations(h.fleet, h.owner, 3, () => ({ channel: 'directory' }));
+
+    const started = Date.now();
+    const out = await h.fleet.productBatchLaunch(h.owner, { urls: [`http://${PUB_IP}/`] });
+    const elapsed = Date.now() - started;
+
+    expect(out[0]!.state).toBe('launched');
+    expect(out[0]!.queued).toBe(3);
+    // Launched despite the logo never arriving, and bounded (did not hang on the icon host).
+    expect(elapsed).toBeLessThan(8000);
+  }, 15000);
 
   it('is owner-only: an agent key cannot mass-launch', async () => {
     h = await harness();
