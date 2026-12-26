@@ -1,7 +1,7 @@
 import { getUser } from './auth.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { SubmitFleet } from './service.js';
+import { BATCH_MAX, type SubmitFleet } from './service.js';
 import { SubmitFleetError } from './util.js';
 import { allow } from './auth.js';
 import type { Actor } from './workspaces.js';
@@ -73,6 +73,11 @@ export function buildMcpServer(fleet: SubmitFleet, actor: Actor): McpServer {
   s.registerTool('submitfleet_product_list', { description: 'List products in this workspace.', inputSchema: page, annotations: read }, wrap((a) => fleet.productList(actor, a.limit, a.offset)));
   s.registerTool('submitfleet_product_update', { description: 'Update product facts. Any change clears owner approval of the facts and invalidates affected campaign approvals.', inputSchema: { id: z.string(), ...productFields }, annotations: write }, wrap(({ id, ...patch }) => fleet.productUpdate(actor, id, patch as never)));
   s.registerTool('submitfleet_product_delete', { description: 'Delete local product data (owner only). Never deletes remote listings.', inputSchema: { id: z.string() }, annotations: { ...write, destructiveHint: true } }, wrap(async (a) => { await fleet.productDelete(actor, a.id); return { deleted: a.id, remote_listings_deleted: false }; }));
+  s.registerTool(
+    'submitfleet_product_batch_launch',
+    { description: `Mass paste (owner only): for each URL or bare domain, read the page, create and approve the product, then plan, approve and start a free directory + launch-site campaign — with no human step. This is the one tool that both approves and runs; every other path keeps approval with the owner. Returns one result per URL: launched / created / exists / skipped / failed. Up to ${BATCH_MAX} at a time.`, inputSchema: { urls: z.array(z.string().max(2000)).min(1).max(BATCH_MAX), channels: z.array(z.string().max(50)).max(20).optional(), include_unknown_pricing: z.boolean().optional() }, annotations: { ...write, openWorldHint: true } },
+    wrap(async (a) => ({ results: await fleet.productBatchLaunch(actor, { urls: a.urls, channels: a.channels, includeUnknownPricing: a.include_unknown_pricing }) })),
+  );
 
   s.registerTool('submitfleet_catalog_search', { description: 'Search the destination catalog.', inputSchema: { query: z.string().max(200).optional(), ...page }, annotations: read }, wrap((a) => fleet.catalogSearch(a.query, a.limit, a.offset)));
   s.registerTool('submitfleet_catalog_get', { description: 'Get one destination with its qualification stages and blockers.', inputSchema: { slug: z.string() }, annotations: read }, wrap((a) => fleet.catalogGet(a.slug)));

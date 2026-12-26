@@ -46,6 +46,7 @@ Catalog
 Products
   products add URL [--name N] [--tagline T] [--description D] [--category C]... [--logo PATH] [--field dest.key=value]...
   products list | products get ID
+  products batch [URL | --file PATH | -]      mass paste: create, approve and launch each URL/domain, no human step
   products approve ID                    owner approves the product facts (interactive)
 
 Accounts
@@ -229,6 +230,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       description: { type: 'string' },
       category: { type: 'string', multiple: true },
       logo: { type: 'string' },
+      file: { type: 'string' },
       field: { type: 'string', multiple: true },
       email: { type: 'string' },
       product: { type: 'string' },
@@ -616,6 +618,17 @@ async function runRemote(cmd: string, sub: string | undefined, arg: string | und
             description: (o.description as string) ?? facts.description ?? null,
             categories: (o.category as string[]) ?? [],
           }));
+        }
+        if (sub === 'batch') {
+          // A list of URLs/domains from --file, a single argument, or stdin. Each one is read,
+          // created, approved and launched with no human step — the mass-paste flow.
+          const text = o.file ? readFileSync(String(o.file), 'utf8') : arg && arg !== '-' ? arg : readFileSync(0, 'utf8');
+          const urls = [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 100);
+          if (!urls.length) {
+            log('Give URLs: --file <path>, one as an argument, or piped on stdin.');
+            return EXIT.usage;
+          }
+          return show(await remote('POST', '/products/batch', { urls, channels: o.channel, include_unknown_pricing: !!o['include-unknown-pricing'] }));
         }
         return null;
       case 'catalog':

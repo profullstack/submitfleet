@@ -9,7 +9,7 @@ import { allow } from './auth.js';
 import { buildMcpServer } from './mcp.js';
 import { createCrawlGate, type CrawlGate } from './crawl-gate.js';
 import { x402Gateway } from '@profullstack/x402-gateway/hono';
-import type { SubmitFleet } from './service.js';
+import { BATCH_MAX, type SubmitFleet } from './service.js';
 import { safeEqual, SubmitFleetError } from './util.js';
 import { OUTLOOKS, RUN_STATUSES } from './auto.js';
 import { directoryMail } from './mail.js';
@@ -305,6 +305,19 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     return c.json({ removed: c.req.param('listing') });
   });
   api.post('/products/:id/approve-facts', async (c) => c.json(await fleet.productApproveFacts(A(c), c.req.param('id'))));
+  // Mass paste: create, approve and launch a campaign for each URL/domain, with no human step.
+  api.post('/products/batch', async (c) => {
+    const b = await body(
+      c,
+      z.object({
+        urls: z.array(z.string().max(2000)).min(1).max(BATCH_MAX),
+        channels: z.array(z.string().max(50)).max(20).optional(),
+        include_unknown_pricing: z.boolean().optional(),
+      }),
+    );
+    const results = await fleet.productBatchLaunch(A(c), { urls: b.urls, channels: b.channels, includeUnknownPricing: b.include_unknown_pricing });
+    return c.json({ results }, 201);
+  });
 
   api.get('/catalog', async (c) => {
     const list = (k: string) => (c.req.query(k) ? c.req.query(k)!.split(',').filter(Boolean) : undefined);

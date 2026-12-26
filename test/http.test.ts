@@ -28,6 +28,19 @@ describe('HTTP API', () => {
     expect(await res.json()).toMatchObject({ role: 'owner', workspace_id: h.owner.workspaceId });
   });
 
+  it('POST /products/batch mass-launches for the owner and is forbidden to agents', async () => {
+    const { call, owner, agent } = await setup();
+    await seedDestinations(h.fleet, h.owner, 3, () => ({ channel: 'directory' }));
+    // acme.example / widgets.example are reserved, non-resolving: the page read fails and the
+    // product is created from the URL alone — the fully-automated fallback path.
+    const res = await call(owner, 'POST', '/api/v1/products/batch', { urls: ['https://acme.example/', 'widgets.example', 'not a url'] });
+    expect(res.status).toBe(201);
+    const { results } = (await res.json()) as { results: { state: string; campaign_id?: string }[] };
+    expect(results.map((r) => r.state)).toEqual(['launched', 'launched', 'failed']);
+    const agentRes = await call(agent, 'POST', '/api/v1/products/batch', { urls: ['https://acme.example/'] });
+    expect(agentRes.status).toBe(403);
+  });
+
   it('runs plan -> approval request (agent) -> approve (owner only) -> run', async () => {
     const { call, owner, agent } = await setup();
     await seedDestinations(h.fleet, h.owner, 2);
