@@ -61,6 +61,19 @@ describe('automatic submission', () => {
     expect(x.mailbox).not.toBe(y.mailbox);
     expect(x.fields.find((f: any) => f.key === 'name').value).toBe(`Acme ${x.workspace_id}`);
   });
+  it('hands out again, to a newer engine only, what stopped before anything was sent', async () => {
+    const a = await customer('a', 3);
+    await h.fleet.auto.set(a, true, true);
+    const ended: Record<string, string> = {};
+    for (const status of ['needs_human', 'unconfirmed', 'failed']) { const j = await claim(); ended[status] = j.intent_id; await worker(`/runs/${j.run_id}/finish`, { status, reason: 'x' }); }
+    h.fleet.auto.config.perPeriod = 9;
+    expect(await claim()).toBeNull();
+    const again = (await worker('/claim', { worker: 'w2', engine: 2 })).body.job;
+    expect(again.intent_id).toBe(ended.needs_human);
+    await worker(`/runs/${again.run_id}/finish`, { status: 'needs_human', reason: 'still' });
+    expect((await worker('/claim', { worker: 'w2', engine: 2 })).body.job).toBeNull();
+    expect((await one<{ n: number }>(h.fleet.db, 'SELECT COUNT(*) AS n FROM auto_runs'))!.n).toBe(3);
+  });
   it('counts as submitted only with the directory\'s own words', async () => {
     const a = await customer('a', 2);
     await h.fleet.auto.set(a, true, true);

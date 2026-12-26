@@ -32,7 +32,7 @@ export function c0mpute({ key, base = 'https://c0mpute.com', fetch: f = fetch })
       const j = await call('POST', `/rentals/${id}/browser`, { commands: [cmd] });
       const s = j.steps?.[0] ?? {};
       if (!s.ok) throw Object.assign(new (s.code === 'disconnected' ? BrowserGone : Error)(s.error ?? 'browser error'), { code: s.code });
-      return s.data?.result ?? s.text;
+      return j.image ? { image: j.image } : (s.data?.result ?? s.text);
     }),
   };
 }
@@ -68,6 +68,8 @@ function makeDriver(send) {
       if (!/covered by|not (visible|clickable)|outside/i.test(e.message)) throw e;
       return run(['eval', `(() => { document.querySelector('${sel(n)}').click(); return JSON.stringify(1); })()`], false);
     }),
+    /** The visible page as a picture: { type, base64 }. */
+    shot: async () => { const r = await run(['screenshot']); return r?.image ? { type: r.image.mimeType, base64: r.image.data } : null; },
     press: (k) => run(['press', k], false),
   };
 }

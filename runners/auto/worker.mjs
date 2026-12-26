@@ -4,7 +4,7 @@
 //   node worker.mjs --once     one submission, then stop
 // Environment: SUBMITFLEET_RUNNER_KEY, C0MPUTE_API_KEY (rents the browsers), SUBMITFLEET_URL;
 // SF_AI_KEY and SF_AI_URL when the model is asked on another key (our fleet key, which is not charged).
-import { randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -43,6 +43,38 @@ async function api(path, body) {
   }
 }
 
+// Raised when the engine learns something new: what an older one could not finish is then tried once more.
+const ENGINE = 2;
+// One password per address and directory, worked out again each time: nothing to store, and the next product
+// of the same customer can sign in to the account the first one made.
+const passwordFor = (mailbox, host) => `${createHmac('sha256', process.env.SF_ACCOUNT_SECRET || KEY).update(`${mailbox}|${host}`).digest('base64url').slice(0, 16)}a7!Z`;
+
+/** The product's logo and a picture of its page, taken in the rented browser. Kept for its other directories. */
+const taken = new Map();
+async function pictures(b, facts) {
+  if (taken.has(facts.url)) return taken.get(facts.url);
+  const out = { logo: await logoOf(facts).catch(() => null), shot: null };
+  try {
+    await b.goto(facts.url);
+    await sleep(6000);
+    const s = await b.shot();
+    if (s && s.base64.length < 440_000) out.shot = { name: `screenshot.${s.type.split('/')[1].replace('jpeg', 'jpg')}`, type: s.type, base64: s.base64 };
+    if (!out.logo) out.logo = await b.eval(ICON);
+  } catch (e) { if (e instanceof BrowserGone) throw e; log('pictures', `${facts.url}: ${e.message}`); }
+  if (out.logo || out.shot) taken.set(facts.url, out);
+  return out;
+}
+const ICON = `(async () => {
+  const own = [...document.querySelectorAll('link[rel~="apple-touch-icon"],link[rel~="icon"][sizes="512x512"],link[rel~="icon"][sizes="192x192"]')].map((l) => l.href);
+  for (const u of [...own, '/apple-touch-icon.png', '/icon-512.png', '/icon-192.png', '/logo.png']) {
+    try {
+      const r = await fetch(u), t = (r.headers.get('content-type') || '').split(';')[0], d = new Uint8Array(await r.arrayBuffer());
+      if (r.ok && /^image\\/(png|jpeg|webp)$/.test(t) && d.length > 800 && d.length < 330000) return JSON.stringify({ name: 'logo.' + t.split('/')[1], type: t, base64: btoa(d.reduce((s, c) => s + String.fromCharCode(c), '')) });
+    } catch {}
+  }
+  return 'null';
+})()`;
+
 async function logoOf(facts) {
   if (!facts.logo) return null;
   const r = await fetch(facts.logo, { signal: AbortSignal.timeout(20_000) });
@@ -56,16 +88,17 @@ async function work(job, rental, lane, onAct) {
   const facts = Object.fromEntries(job.fields.map((f) => [f.key, f.value]));
   const local = job.mailbox.split('@')[0].replace(/\W/g, '');
   const known = Boolean(job.account);
+  const browser = clouds.driver(rental.id);
   return submit({
-    browser: clouds.driver(rental.id),
+    pictures: await pictures(browser, facts),
+    browser,
     url: job.destination.submit_url,
     facts,
     about: `${facts.name}: ${facts.tagline ?? facts.short_description ?? ''} Categories: ${facts.categories ?? ''}`.slice(0, 400),
     ask: ai({ key: process.env.SF_AI_KEY || C0, base: process.env.SF_AI_URL || undefined }),
     mail: box.for(job.mailbox),
-    account: { email: job.mailbox, username: job.account?.username ?? local.slice(0, 15), password: `${randomBytes(12).toString('base64url')}a7!`, known },
+    account: { email: job.mailbox, username: job.account?.username ?? local.slice(0, 15), password: passwordFor(job.mailbox, new URL(job.destination.submit_url).hostname.replace(/^www\./, '')), known },
     recipe: job.recipe,
-    logo: () => logoOf(facts).catch(() => null),
     log: (m) => log(lane, `  ${m}`),
     onAct,
   });
@@ -86,7 +119,7 @@ async function lane(name) {
   for (;;) {
     let job = null;
     try {
-      job = (await api('/claim', { worker: name })).job;
+      job = (await api('/claim', { worker: name, engine: ENGINE })).job;
       if (!job) { await drop(); if (once) return; await sleep(60_000); continue; }
       // A browser belongs to one customer: its sign-ins never reach the next one.
       if (rental && (owner !== job.workspace_id || rental.expires - Date.now() < 12 * 60_000)) await drop();
@@ -107,6 +140,8 @@ async function lane(name) {
         r = await Promise.race([work(job, rental, name, () => (acted = true)), sleep(15 * 60_000).then(() => ({ status: 'unconfirmed', reason: 'took too long' }))]);
       } catch (e) {
         r = { status: 'failed', reason: /net::|navigat|did not answer/i.test(e.message) ? 'the site did not load' : `browser trouble: ${e.message}`.slice(0, 200) };
+        // Something was sent before it broke: it may have arrived, so it is not tried again.
+        if (acted) r.status = 'unconfirmed';
         if (e instanceof BrowserGone) {
           await drop();
           const times = (lost.get(job.intent_id) ?? 0) + 1;
@@ -119,7 +154,6 @@ async function lane(name) {
             await sleep(30_000);
             continue;
           }
-          if (acted) r.status = 'unconfirmed';
         }
       }
       log(name, `   ${r.status}: ${r.confirmation ?? r.reason ?? ''}`);

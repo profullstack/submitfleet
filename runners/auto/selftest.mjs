@@ -9,6 +9,9 @@ const FORM = (extra = '', action = '') => `<form method=post action="${action}">
 const got = {};
 let user = null, code = null;
 const mails = [];
+let pw = 'something we no longer know';
+const LOGIN = '<form method=post><label>Email <input type=email name=e required></label><label>Password <input type=password name=p required></label><button>Log in</button></form><a href=/ours-forgot>Forgot password?</a> <a href=/ours-join>Sign up</a>';
+const JOIN = '<form method=post><label>Email <input type=email name=e required></label><label>Password <input type=password name=p required></label><button>Create account</button></form><a href=/ours-login>Sign in</a>';
 const server = createServer(async (q, s) => {
   const u = new URL(q.url, 'http://x'); let body = ''; for await (const c of q) body += c;
   const f = Object.fromEntries(new URLSearchParams(body)); const send = (h) => (s.setHeader('content-type', 'text/html'), s.end(h)); const go = (l) => s.writeHead(303, { location: l }).end();
@@ -37,18 +40,36 @@ const server = createServer(async (q, s) => {
     case '/p/acme-sons': return send(page('Acme & "Sons"', '<p>Invoices that chase themselves. Visit website. Upvote.</p>'));
     case '/late': return post ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', FORM().replace('<button>Submit tool', '<button id=go disabled>Submit tool') + '<script>setTimeout(()=>{go.disabled=false},900)</script>'));
     case '/taken': return post ? send(page('Create your account', '<p>An account with this email already exists.</p><form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>')) : send(page('Create your account', '<form method=post><label>Email <input type=email name=e></label><label>Password <input type=password name=p></label><button>Sign up</button></form>'));
+    // An account of ours whose password is lost: log in, be refused, ask for a new one by mail, set it, log in.
+    case '/ours': if (user !== 'ours') return go('/ours-login'); return post ? send(page('Done', '<p>Your submission has been received.</p>')) : send(page('Submit', FORM()));
+    case '/ours-login': if (post) { if (f.p === pw) { user = 'ours'; return go('/ours'); } return send(page('Log in', `<p>Invalid email or password.</p>${LOGIN}`)); } return send(page('Log in', LOGIN));
+    case '/ours-join': return post ? send(page('Create your account', `<p>This email is already registered.</p>${JOIN}`)) : send(page('Create your account', JOIN));
+    case '/ours-forgot': if (post) { mails.push({ at: Date.now(), codes: [], links: [`${base}/ours-new`] }); return send(page('Forgot password', '<p>Check your email for the link.</p>')); } return send(page('Forgot password', '<form method=post><label>Email <input type=email name=e required></label><button>Send reset link</button></form>'));
+    case '/ours-new': if (post) { pw = f.p; return go('/ours-login'); } return send(page('Choose a new password', '<form method=post><label>New password <input type=password name=p required></label><label>Again <input type=password name=p2 required></label><button>Reset password</button></form>'));
+    // A mail link that only counts once a button on its page is pressed.
+    case '/press': if (user !== 'press') return go('/press-login'); return post ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', FORM()));
+    case '/press-login': if (post) { mails.push({ at: Date.now(), codes: [], links: [`${base}/press-confirm`] }); return send(page('Check your email', '<p>We sent you a sign-in link.</p>')); } return send(page('Log in', '<form method=post><label>Email <input type=email name=e></label><button>Email me a sign-in link</button></form>'));
+    case '/press-confirm': if (post) { user = 'press'; return go('/press-home'); } return send(page('Almost there', '<form method=post><button>Confirm sign in</button></form>'));
+    // Only a message that is gone again after a moment says it worked.
+    case '/toast': return send(page('Submit', `${FORM()}<script>document.forms[0].onsubmit=(e)=>{e.preventDefault();const t=document.createElement('div');t.textContent='Product submitted successfully';document.body.append(t);setTimeout(()=>t.remove(),150);document.forms[0].reset()}</script>`));
+    case '/api-says': return send(page('Submit', `${FORM()}<script>document.forms[0].onsubmit=(e)=>{e.preventDefault();fetch('/api-no',{method:'POST'})}</script>`));
+    case '/api-no': return s.writeHead(422, { 'content-type': 'application/json' }).end('{"error":"This domain is not on our list"}');
+    // The browser holds the form back over a field whose label did not say it was needed.
+    case '/held': return send(page('Submit', FORM('<p><label>Favourite colour <input name=z pattern="[a-z]+" value="123"></label>')));
+    case '/pictures': return post ? send(page('Done', '<p>Thank you for your submission.</p>')) : send(page('Submit', `${FORM('<p><label>Logo * <input type=file accept="image/*" name=l required></label><p><label>Screenshots * <input type=file accept="image/*" name=s required multiple></label><input type=hidden name=files>')}<script>document.forms[0].onsubmit=()=>{const f=document.forms[0];f.files.value=f.l.files[0].name+','+f.s.files[0].name}</script>`));
     default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
   }
 }).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = local('autotest');
+const PNG = (name) => ({ name, type: 'image/png', base64: 'iVBORw0KGgo=' });
 const facts = { name: 'Acme & "Sons"', url: 'https://acme.test/', tagline: 'Invoices that chase themselves, politely, until the money is in', short_description: 'Invoices that chase themselves.', description: 'Acme sends invoices and follows up.\nIt stops when they are paid.', categories: 'invoicing, saas' };
-const run = (path, ask = async (_a, open, keys) => pick({ fields: open.flatMap((x) => (x.options ? [{ n: x.n, option: 'Developer Tools' }] : [{ n: x.n, fact: 'invented_fact' }])) }, open, keys)) =>
-  submit({ browser, url: base + path, facts, about: 'Acme', ask, settleMs: 350, mail: async () => mails.at(-1) ?? null, account: { email: 'go-1@in.submitfleet.com', username: 'go1', password: 'pw-A7!xxxxxxx', known: false } });
+const run = (path, ask = async (_a, open, keys) => pick({ fields: open.flatMap((x) => (x.options ? [{ n: x.n, option: 'Developer Tools' }] : [{ n: x.n, fact: 'invented_fact' }])) }, open, keys), known = false) =>
+  submit({ browser, url: base + path, facts, about: 'Acme', ask, settleMs: 350, mail: async ({ used }) => mails.filter((m) => !used?.has(m)).at(-1) ?? null, pictures: { logo: PNG('logo.png'), shot: PNG('screenshot.png') }, account: { email: 'go-1@in.submitfleet.com', username: 'go1', password: 'pw-A7!xxxxxxx', known } });
 let bad = 0;
-const expect = async (path, status, check = () => true) => {
-  const r = await run(path).catch((e) => ({ status: 'threw', reason: e.message }));
+const expect = async (path, status, check = () => true, known = false) => {
+  const r = await run(path, undefined, known).catch((e) => ({ status: 'threw', reason: e.message }));
   const ok = r.status === status && check(r, got[path]);
   if (!ok) bad++;
   console.log(ok ? 'ok  ' : 'BAD ', path, r.status, r.confirmation ?? r.reason ?? '', ok ? '' : JSON.stringify(got[path]));
@@ -68,6 +89,16 @@ await expect('/late', 'submitted');
 user = null;
 await expect('/magic', 'submitted', (_r, f) => got['/details']?.n === facts.name && got['/import'].u === facts.url && !got['/mail-login'].nl);
 await expect('/taken', 'needs_human', (r) => /already exists/.test(r.reason));
+user = null; mails.length = 0;
+await expect('/ours', 'submitted', () => pw === 'pw-A7!xxxxxxx', true);
+user = null; mails.length = 0; pw = 'lost again';
+await expect('/ours', 'submitted', () => pw === 'pw-A7!xxxxxxx');
+user = null; mails.length = 0;
+await expect('/press', 'submitted');
+await expect('/toast', 'submitted', (r) => /submitted successfully/.test(r.confirmation));
+await expect('/api-says', 'needs_human', (r) => /not on our list/.test(r.reason));
+await expect('/held', 'needs_human', (r) => /colour/.test(r.reason));
+await expect('/pictures', 'submitted', (_r, f) => f.files === 'logo.png,screenshot.png');
 server.close();
 console.log(bad ? `${bad} failed` : 'all good');
 process.exit(bad ? 1 : 0);
