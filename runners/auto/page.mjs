@@ -10,7 +10,9 @@ export const READ = `(() => {
   const txt = (e) => (e ? (e.innerText || e.textContent || '') : '').replace(/\\s+/g, ' ').trim();
   const label = (e) => {
     const by = (e.getAttribute('aria-labelledby') || '').split(/\\s+/).map((i) => i && txt(document.getElementById(i))).filter(Boolean).join(' ');
-    const own = [...(e.labels || [])].map(txt).filter(Boolean).join(' ');
+    // A label around a dropdown would read out every choice in it.
+    const bare = (l) => { if (!l.querySelector('select,textarea,[role=listbox]')) return txt(l); const c = l.cloneNode(true); c.querySelectorAll('select,textarea,[role=listbox]').forEach((x) => x.remove()); return txt(c); };
+    const own = [...(e.labels || [])].map(bare).filter(Boolean).join(' ');
     if (own || by || e.getAttribute('aria-label')) return own || by || e.getAttribute('aria-label');
     let p = e; // the words right before it in the same small block
     for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
@@ -71,6 +73,7 @@ export function factFor(f) {
     if (has(/screenshot|gallery|cover|banner|preview|hero|product image|og image|featured image/, w)) return 'shot';
     return has(/logo|icon|avatar|image|thumbnail|picture/, w) ? 'logo' : null;
   }
+  if (has(/(did you|you) (hear|find)|heard about/, w) && f.type !== 'select') return 'heard';
   if (has(/coupon|promo code|discount|search|referr|captcha|phone|budget|newsletter/, w)) return null;
   if (has(/twitter|\bx (handle|account|profile|url|link)|@handle/, w)) return 'fact.x';
   if (has(/github/, w)) return 'fact.github';
@@ -81,7 +84,7 @@ export function factFor(f) {
   if (has(/logo|icon/, w)) return 'logo';
   if (has(/tag ?line|one[- ]liner|slogan|headline|short (pitch|summary)|subtitle|in one sentence/, w)) return 'tagline';
   if (has(/short desc|brief|summary/, w)) return 'short_description';
-  if (f.type === 'textarea' || f.type === 'editor' ? has(/desc|about|detail|tell us|what (does|is)|overview|pitch/, w) : has(/description/, w)) return f.max && f.max <= 200 ? 'short_description' : 'description';
+  if (f.type === 'textarea' || f.type === 'editor' ? has(/desc|about|detail|tell us|what (does|is)|overview|pitch|feature|highlight|benefit|problem|solution|use case|why /, w) : has(/description/, w)) return f.max && f.max <= 200 ? 'short_description' : 'description';
   if (f.type === 'url' || has(/website|web site|\burl\b|homepage|landing page|domain|\blink\b/, w)) return 'url';
   if (has(/first ?name|given name/, w)) return 'founder.first';
   if (has(/last ?name|surname|family name/, w)) return 'founder.last';

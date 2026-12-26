@@ -23,7 +23,7 @@ export function mailbox() {
   const kept = [];
   let first = true, looking = null;
   const look = async () => {
-    const list = await cli(['ls', '--limit', '40']);
+    const list = await cli(['ls', '--limit', '25']);
     const fresh = [];
     for (const m of list) {
       if (seen.has(m.uid)) continue;

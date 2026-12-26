@@ -15,7 +15,7 @@ export async function submit(o) {
   const log = o.log ?? (() => {});
   const settle = o.settleMs ?? 2500;
   const [first, ...rest] = (facts['fact.founder'] ?? '').trim().split(/\s+/);
-  const values = { ...facts, 'founder.first': first, 'founder.last': rest.join(' '), 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
+  const values = { ...facts, 'founder.first': first, 'founder.last': rest.join(' '), heard: 'SubmitFleet', 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
   // The product's public contact is the customer's; accounts and verification mail use the mailbox.
   const learned = { ...(o.recipe?.map ?? {}) };
   const seen = new Set();
@@ -31,6 +31,12 @@ export async function submit(o) {
     // A page still drawing itself has nothing to act on yet.
     for (let i = 0; i < 4 && !p.fields.length && p.buttons.length < 3 && p.text.length < 400; i++) { await sleep(settle); p = await b.eval(READ); }
     return p;
+  };
+
+  // In pieces: the browser takes a command of at most half a megabyte.
+  const upload = async (n, img) => {
+    for (let i = 0; i < img.base64.length; i += 120_000) await b.eval(`JSON.stringify((window.__sfFile = ${i ? 'window.__sfFile + ' : ''}${JSON.stringify(img.base64.slice(i, i + 120_000))}).length)`);
+    await b.eval(UPLOAD(n, img));
   };
 
   /** Fills every field that has an answer. Returns what was filled and which required ones have none. */
@@ -63,7 +69,7 @@ export async function submit(o) {
       else if (!fact && !f.value && ['textarea', 'editor'].includes(f.type)) open.push(f);
     }
     if (open.length) {
-      const facts_ = Object.keys(values).filter((k) => values[k] && !k.startsWith('account.') && k !== 'logo');
+      const facts_ = Object.keys(values).filter((k) => values[k] && !k.startsWith('account.') && k !== 'logo' && k !== 'heard');
       for (const [n, a] of await o.ask(o.about, open, facts_)) plan.set(n, a);
     }
     const filled = [], missing = [];
@@ -75,7 +81,7 @@ export async function submit(o) {
       }
       try {
         if (f.type === 'file') {
-          await b.eval(UPLOAD(f.n, o.pictures[a.fact]));
+          await upload(f.n, o.pictures[a.fact]);
           // It is usually sent to the site's storage at once.
           await sleep(settle * 1.5);
           filled.push(f.n);
@@ -222,6 +228,7 @@ export async function submit(o) {
         const q = await read(), h = heard(await hear(), host);
         if (q.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
         const why = [...complaints(p, q), ...(h.refused ? [h.refused] : [])];
+        if (/captcha|turnstile|are you (a )?(human|robot)/i.test(why.join(' '))) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
         if (why.length) { auth.why = why[0]; log(`it said: ${why.join('; ').slice(0, 200)}`); }
         if (k === 'signup' && !setting && why.some((c) => /already|exists|taken|in use/i.test(c))) { auth.exists = auth.mine = true; continue; }
         if (k === 'signup') auth.mine = usedAccount = true;
@@ -299,7 +306,8 @@ function cut(v, max) {
   return `${s.slice(0, s.lastIndexOf(' ') > max * 0.6 ? s.lastIndexOf(' ') : undefined).replace(/[,;:.\s]+$/, '')}…`;
 }
 const UPLOAD = (n, img) => `(() => {
-  const e = document.querySelector('[data-sf="${Number(n)}"]'), bin = atob(${JSON.stringify(img.base64)});
+  const e = document.querySelector('[data-sf="${Number(n)}"]'), bin = atob(window.__sfFile);
+  delete window.__sfFile;
   const f = new File([Uint8Array.from(bin, (c) => c.charCodeAt(0))], ${JSON.stringify(img.name)}, { type: ${JSON.stringify(img.type)} });
   const d = new DataTransfer(); d.items.add(f); e.files = d.files;
   e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));

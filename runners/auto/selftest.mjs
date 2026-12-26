@@ -1,6 +1,6 @@
 // Runs the engine against a practice site on this machine, in a local TronBrowser: node selftest.mjs
 import { createServer } from 'node:http';
-import { pick } from './ai.mjs';
+import { ai, pick } from './ai.mjs';
 import { local } from './browser.mjs';
 import { submit } from './engine.mjs';
 
@@ -99,6 +99,19 @@ await expect('/toast', 'submitted', (r) => /submitted successfully/.test(r.confi
 await expect('/api-says', 'needs_human', (r) => /not on our list/.test(r.reason));
 await expect('/held', 'needs_human', (r) => /colour/.test(r.reason));
 await expect('/pictures', 'submitted', (_r, f) => f.files === 'logo.png,screenshot.png');
+// The model is only asked what code cannot settle, and only for a number.
+{
+  const asked = [];
+  const ask = ai({ key: 'x', models: ['m'], fetch: async (_u, o) => { asked.push(JSON.parse(o.body).messages[0].content); return { json: async () => ({ choices: [{ message: { content: 'The answer is 2.' } }] }) }; } });
+  const got = await ask('Acme: x. Categories: developer tools, security Pricing: freemium', [
+    { n: 1, type: 'select', label: 'Category', options: ['Select one', 'Cooking', 'Developer Tools', 'Security'], required: true },
+    { n: 2, type: 'select', label: 'Pricing model', options: ['Free', 'Freemium', 'Paid'] },
+    { n: 3, type: 'select', label: 'Audience', options: ['Choose', 'Parents', 'Engineers'] },
+    { n: 4, type: 'select', label: 'How did you hear about us?', options: ['Friend', 'Google', 'Other'] }], []);
+  const ok = got.get(1).option === 'Developer Tools' && got.get(2).option === 'Freemium' && got.get(3).option === 'Engineers' && got.get(4).option === 'Other' && asked.length === 1;
+  if (!ok) bad++;
+  console.log(ok ? 'ok  ' : 'BAD ', 'choices', JSON.stringify([...got]), asked.length);
+}
 server.close();
 console.log(bad ? `${bad} failed` : 'all good');
 process.exit(bad ? 1 : 0);

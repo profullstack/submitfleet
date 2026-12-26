@@ -44,7 +44,7 @@ async function api(path, body) {
 }
 
 // Raised when the engine learns something new: what an older one could not finish is then tried once more.
-const ENGINE = 2;
+const ENGINE = 3;
 // One password per address and directory, worked out again each time: nothing to store, and the next product
 // of the same customer can sign in to the account the first one made.
 const passwordFor = (mailbox, host) => `${createHmac('sha256', process.env.SF_ACCOUNT_SECRET || KEY).update(`${mailbox}|${host}`).digest('base64url').slice(0, 16)}a7!Z`;
@@ -94,8 +94,8 @@ async function work(job, rental, lane, onAct) {
     browser,
     url: job.destination.submit_url,
     facts,
-    about: `${facts.name}: ${facts.tagline ?? facts.short_description ?? ''} Categories: ${facts.categories ?? ''}`.slice(0, 400),
-    ask: ai({ key: process.env.SF_AI_KEY || C0, base: process.env.SF_AI_URL || undefined }),
+    about: `${facts.name}: ${facts.tagline ?? facts.short_description ?? ''} `.slice(0, 300) + ` Categories: ${facts.categories ?? ''}${facts['fact.pricing_model'] ? ` Pricing: ${facts['fact.pricing_model']}` : ''}`,
+    ask: ai({ key: process.env.SF_AI_KEY || C0, base: process.env.SF_AI_URL || undefined, log: (m) => log(lane, `  model ${m}`) }),
     mail: box.for(job.mailbox),
     account: { email: job.mailbox, username: job.account?.username ?? local.slice(0, 15), password: passwordFor(job.mailbox, new URL(job.destination.submit_url).hostname.replace(/^www\./, '')), known },
     recipe: job.recipe,
