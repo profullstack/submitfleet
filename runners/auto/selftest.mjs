@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { ai, pick } from './ai.mjs';
 import { local } from './browser.mjs';
 import { submit } from './engine.mjs';
+import { confirmation } from './page.mjs';
 
 const page = (t, b) => `<!doctype html><meta charset=utf-8><title>${t}</title><body><h1>${t}</h1>${b}`;
 const FORM = (extra = '', action = '') => `<form method=post action="${action}"><p><label>Tool name * <input name=n required></label><p><label>Website * <input type=url name=u required></label><p><label>Tagline <input name=t maxlength=50></label><p>Tell us about it<br><textarea name=d required></textarea>${extra}<p><label><input type=checkbox name=news> Send me the newsletter</label><p><button type=button>Boost for $49</button> <button>Submit tool</button></form>`;
@@ -51,6 +52,7 @@ const server = createServer(async (q, s) => {
     case '/press-login': if (post) { mails.push({ at: Date.now(), codes: [], links: [`${base}/press-confirm`] }); return send(page('Check your email', '<p>We sent you a sign-in link.</p>')); } return send(page('Log in', '<form method=post><label>Email <input type=email name=e></label><button>Email me a sign-in link</button></form>'));
     case '/press-confirm': if (post) { user = 'press'; return go('/press-home'); } return send(page('Almost there', '<form method=post><button>Confirm sign in</button></form>'));
     // Only a message that is gone again after a moment says it worked.
+    case '/for-directories': return post ? send(page('Done', '<p>Thank you.</p>')) : send(page('Add your directory', '<form method=post><label>Website <input type=url name=u></label><button>Submit</button></form>'));
     case '/toast': return send(page('Submit', `${FORM()}<script>document.forms[0].onsubmit=(e)=>{e.preventDefault();const t=document.createElement('div');t.textContent='Product submitted successfully';document.body.append(t);setTimeout(()=>t.remove(),150);document.forms[0].reset()}</script>`));
     case '/api-says': return send(page('Submit', `${FORM()}<script>document.forms[0].onsubmit=(e)=>{e.preventDefault();fetch('/api-no',{method:'POST'})}</script>`));
     case '/api-no': return s.writeHead(422, { 'content-type': 'application/json' }).end('{"error":"This domain is not on our list"}');
@@ -99,6 +101,14 @@ await expect('/toast', 'submitted', (r) => /submitted successfully/.test(r.confi
 await expect('/api-says', 'needs_human', (r) => /not on our list/.test(r.reason));
 await expect('/held', 'needs_human', (r) => /colour/.test(r.reason));
 await expect('/pictures', 'submitted', (_r, f) => f.files === 'logo.png,screenshot.png');
+{
+  const no = ['No refunds once your listing is live', "We check every directory by hand before it goes live, and we'll email you either way", 'thanks, submit for free review Terms Privacy', 'No badge, live in minutes Free listings join the review queue once our badge is on the homepage', 'Back Free launches go live after admin review Sign in to launch Your place in line $0'];
+  const yes = ['Thanks, your listing is in review', 'Your tool has been submitted and will go live after review', 'Submission successful', 'Thank you for adding your Web site to the search engine', 'Thank you'];
+  const wrong = [...no.filter((q) => confirmation({ text: '' }, { text: q })), ...yes.filter((q) => !confirmation({ text: '' }, { text: q }))];
+  if (wrong.length) bad++;
+  console.log(wrong.length ? 'BAD ' : 'ok  ', 'what counts as confirmed', wrong.join(' / '));
+}
+await expect('/for-directories', 'needs_human', (r) => r.outlook === 'no_form' && !got['/for-directories']);
 // The model is only asked what code cannot settle, and only for a number.
 {
   const asked = [];

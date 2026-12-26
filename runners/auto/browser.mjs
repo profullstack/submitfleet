@@ -10,7 +10,7 @@ export function c0mpute({ key, base = 'https://c0mpute.com', fetch: f = fetch })
   const call = async (method, path, body) => {
     const r = await f(`${base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(90_000) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok && !j.steps) throw new BrowserGone(`c0mpute ${r.status}: ${j.error?.message ?? j.error ?? j.message ?? ''}`.slice(0, 200));
+    if (!r.ok && !j.steps) throw new (r.status === 400 ? Error : BrowserGone)(`c0mpute ${r.status}: ${j.error?.message ?? j.error ?? j.message ?? ''}`.slice(0, 200));
     return j;
   };
   return {

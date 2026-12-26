@@ -15,7 +15,7 @@ export async function submit(o) {
   const log = o.log ?? (() => {});
   const settle = o.settleMs ?? 2500;
   const [first, ...rest] = (facts['fact.founder'] ?? '').trim().split(/\s+/);
-  const values = { ...facts, 'founder.first': first, 'founder.last': rest.join(' '), heard: 'SubmitFleet', 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
+  const values = { ...facts, 'founder.first': first, 'founder.last': rest.join(' '), heard: 'SubmitFleet', 'account.name': `${facts.name} Team`, 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
   // The product's public contact is the customer's; accounts and verification mail use the mailbox.
   const learned = { ...(o.recipe?.map ?? {}) };
   const seen = new Set();
@@ -33,9 +33,9 @@ export async function submit(o) {
     return p;
   };
 
-  // In pieces: the browser takes a command of at most half a megabyte.
+  // In pieces: the browser takes a command of at most 100,000 characters.
   const upload = async (n, img) => {
-    for (let i = 0; i < img.base64.length; i += 120_000) await b.eval(`JSON.stringify((window.__sfFile = ${i ? 'window.__sfFile + ' : ''}${JSON.stringify(img.base64.slice(i, i + 120_000))}).length)`);
+    for (let i = 0; i < img.base64.length; i += 90_000) await b.eval(`JSON.stringify((window.__sfFile = ${i ? 'window.__sfFile + ' : ''}${JSON.stringify(img.base64.slice(i, i + 90_000))}).length)`);
     await b.eval(UPLOAD(n, img));
   };
 
@@ -62,7 +62,9 @@ export async function submit(o) {
       if (f.type === 'radio' || f.type === 'checkbox') continue;
       if (f.type === 'file') { const w = factFor(f) ?? (o.pictures && !f.label ? 'shot' : null); if (o.pictures?.[w]) plan.set(f.n, { fact: w }); else if (f.required) open.push(f); continue; }
       const known = learned[keyOf(f)];
-      const fact = known?.fact ?? (f.options ? null : factFor(f));
+      let fact = known?.fact ?? (f.options ? null : factFor(f));
+      // An account needs a name even where the customer gave no person's.
+      if (fact === 'fact.founder' && !values[fact] && p.fields.some((x) => x.type === 'password')) fact = 'account.name';
       if (known?.option && f.options?.includes(known.option)) plan.set(f.n, { option: known.option });
       else if (fact && values[fact]) plan.set(f.n, { fact });
       else if (f.options ? !f.value || PLACEHOLDER.test(f.value) || f.required : f.required && !f.value) open.push(f);
