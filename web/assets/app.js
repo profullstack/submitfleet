@@ -330,8 +330,91 @@ async function newProduct() {
       showForm({ url });
     }
   });
-  root.append(start, holder);
+  root.append(start, holder, massPastePanel());
   return root;
+}
+
+// ── Mass paste: launch many products at once, fully automated ──
+const BATCH_STATE = {
+  launched: ['green', 'Launched'],
+  created: ['amber', 'Ready, nothing to submit'],
+  exists: ['amber', 'Already added'],
+  skipped: ['', 'Duplicate line'],
+  failed: ['red', 'Failed'],
+  queued: ['', 'Waiting'],
+  running: ['', 'Working…'],
+};
+function batchRow(url) {
+  const pill = h('span', { class: 'pill' }, BATCH_STATE.queued[1]);
+  const detail = h('span', { class: 'sub' }, '');
+  const el = h('div', { class: 'dest-row' }, h('div', { class: 'd' }, h('b', {}, url), detail), h('div', { class: 'nums' }, pill));
+  const set = (state, r = {}) => {
+    const [cls, label] = BATCH_STATE[state] || BATCH_STATE.failed;
+    pill.className = `pill ${cls}`.trim();
+    pill.textContent = label;
+    detail.replaceChildren();
+    if (state === 'launched' && r.campaign_id) detail.append(h('a', { href: `/app/campaigns/${r.campaign_id}` }, `${r.queued ?? 0} queued — view campaign`));
+    else if (r.product_id) {
+      detail.append(h('a', { href: `/app/products/${r.product_id}` }, 'view product'));
+      if (r.error) detail.append(document.createTextNode(` — ${r.error}`));
+    } else if (r.error) detail.append(document.createTextNode(r.error));
+  };
+  return { el, set };
+}
+function massPastePanel() {
+  const area = h('textarea', { rows: 8, placeholder: 'https://one-product.com\nanother-product.com\nthird.com/launch', class: 'token' });
+  const unknown = h('input', { type: 'checkbox' });
+  const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Launch all');
+  const summary = h('div', { class: 'small muted' });
+  const listEl = h('div', { class: 'list' });
+  const run = async () => {
+    const urls = [...new Set(area.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 100);
+    if (!urls.length) return toast('Paste at least one URL or domain.');
+    btn.disabled = true;
+    area.disabled = true;
+    const rows = new Map();
+    listEl.replaceChildren(...urls.map((u) => { const r = batchRow(u); rows.set(u, r); return r.el; }));
+    let done = 0;
+    let launched = 0;
+    let failed = 0;
+    let noop = 0;
+    const tally = () => (summary.textContent = `${done}/${urls.length} done — ${launched} launched, ${noop} no-op, ${failed} failed`);
+    tally();
+    let i = 0;
+    const worker = async () => {
+      while (i < urls.length) {
+        const u = urls[i++];
+        const row = rows.get(u);
+        row.set('running');
+        try {
+          const { results } = await post('/products/batch', { urls: [u], include_unknown_pricing: unknown.checked });
+          const r = results[0] || { state: 'failed', error: 'no result' };
+          row.set(r.state, r);
+          if (r.state === 'launched') launched++;
+          else if (r.state === 'failed') failed++;
+          else noop++;
+        } catch (e) {
+          row.set('failed', { error: e.message });
+          failed++;
+        }
+        done++;
+        tally();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, urls.length) }, worker));
+    btn.disabled = false;
+    area.disabled = false;
+    toast('Batch finished.');
+  };
+  const form = h('form', { class: 'card stack' },
+    h('div', { class: 'section-title' }, 'Add many at once'),
+    h('p', { class: 'muted' }, 'One URL or domain per line. Each one is read, created, approved and launched over the free directory and launch-site destinations that fit — no further clicks. Up to 100 at a time.'),
+    area,
+    h('label', { class: 'check' }, unknown, 'Also include directories whose price we have not verified'),
+    h('div', { class: 'btn-row' }, btn, summary),
+    listEl);
+  form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+  return h('details', { class: 'batch' }, h('summary', {}, 'Have a list? Paste many at once'), form);
 }
 
 async function listingsCard(id) {

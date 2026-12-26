@@ -86,3 +86,9 @@ a.card-link:hover .card { border-color: var(--line-2); }
 .skeleton { color: var(--muted); padding: 40px 0; text-align: center; }
 table.plain { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.plain td, table.plain th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+details.batch { margin-top: 18px; }
+details.batch > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; padding: 6px 0; list-style: none; }
+details.batch > summary::-webkit-details-marker { display: none; }
+details.batch > summary::before { content: '+ '; }
+details.batch[open] > summary::before { content: '– '; }
+details.batch > form { margin-top: 10px; }

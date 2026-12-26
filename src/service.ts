@@ -15,7 +15,7 @@ import { all, one, openDb, run, type Db } from './db.js';
 import * as ledger from './ledger.js';
 import * as products from './products.js';
 import * as reports from './reports.js';
-import { loadSecretKey, newId, nowIso, SubmitFleetError } from './util.js';
+import { canonicalProductKey, loadSecretKey, newId, nowIso, SubmitFleetError } from './util.js';
 import { Worker } from './worker.js';
 import { LOCKED_MESSAGE, Vaults } from './vault.js';
 import { Rewards, rewardsDbPath } from './rewards.js';
@@ -212,6 +212,124 @@ export class SubmitFleet {
     ws.requireOwner(a);
     return products.approveProductFacts(this.db, a.workspaceId, id, a.id);
   };
+
+  /**
+   * Mass launch from a pasted list of URLs or bare domains. For each one, with no human step
+   * in between: read the page, create and approve the product, plan a campaign over the free
+   * directory and launch-site destinations that fit, approve it and start it. It reuses the
+   * same primitives as the one-at-a-time flow, so every gate still holds — nothing reaches a
+   * paid or unknown-pricing destination unless the caller opts in, approval and run are owner
+   * actions, and a URL already launched is reported as such instead of submitted twice. Owner
+   * only. Results come back in input order, one per URL, and a failure on one never stops the
+   * rest. Caps the list at BATCH_MAX.
+   */
+  productBatchLaunch = async (
+    a: Actor,
+    input: { urls: string[]; channels?: string[]; includeUnknownPricing?: boolean },
+  ): Promise<BatchLaunchResult[]> => {
+    ws.requireOwner(a);
+    const channels = input.channels?.length ? input.channels : ['directory', 'product-launch-site'];
+    const pricing = ['source_labeled_free', 'verified_free', ...(input.includeUnknownPricing ? ['unknown'] : [])];
+    const seen = new Set<string>();
+    const results: BatchLaunchResult[] = [];
+    for (const original of input.urls.slice(0, BATCH_MAX)) {
+      const url = normalizeLaunchUrl(original);
+      const r: BatchLaunchResult = { input: original, url, state: 'failed' };
+      results.push(r);
+      if (!url) {
+        r.error = 'not a valid URL or domain';
+        continue;
+      }
+      let key: string;
+      try {
+        key = canonicalProductKey(url);
+      } catch {
+        r.error = 'not a valid URL or domain';
+        continue;
+      }
+      if (seen.has(key)) {
+        r.state = 'skipped';
+        r.error = 'duplicate in the list';
+        continue;
+      }
+      seen.add(key);
+      try {
+        await this.launchOneFromUrl(a, url, channels, pricing, r);
+      } catch (e) {
+        r.state = 'failed';
+        r.error = e instanceof SubmitFleetError ? e.message : e instanceof Error ? e.message : String(e);
+      }
+    }
+    return results;
+  };
+
+  /** One URL's full create-approve-launch chain, writing its outcome into `r`. */
+  private async launchOneFromUrl(a: Actor, url: string, channels: string[], pricing: string[], r: BatchLaunchResult): Promise<void> {
+    // 1. Read the page — best effort; a product can still be made from the URL alone.
+    let facts: Awaited<ReturnType<typeof extractFacts>> | null = null;
+    try {
+      facts = await extractFacts(url, this.config.publicFetch);
+    } catch {
+      facts = null;
+    }
+
+    // 2. Create the product, or reuse the one this URL already has.
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    let productId: string;
+    let created = true;
+    try {
+      const p = await products.createProduct(this.db, a.workspaceId, {
+        url,
+        name: facts?.name ?? host.split('.')[0]!,
+        tagline: facts?.tagline ?? null,
+        description: facts?.description ?? null,
+        facts: Object.fromEntries(Object.entries({ x: facts?.x, github: facts?.github }).filter(([, v]) => v)),
+      });
+      productId = p.id;
+    } catch (e) {
+      const dupId = e instanceof SubmitFleetError && e.code === 'product_exists' ? (e.detail as { id?: string } | undefined)?.id : undefined;
+      if (!dupId) throw e;
+      productId = dupId;
+      created = false;
+    }
+    r.product_id = productId;
+
+    // 3. Logo — best effort, and only for a product this run created.
+    if (created && facts?.icon_candidates?.length) {
+      try {
+        await this.productLogoFromCandidates(a, productId, facts.icon_candidates);
+      } catch {
+        /* a listing can be made without a logo */
+      }
+    }
+
+    // 4. Approve the facts so a campaign may run.
+    await products.approveProductFacts(this.db, a.workspaceId, productId, a.id);
+
+    // 5. Pick the free, fitting destinations — exactly what the launch planner selects by default.
+    const dests = (await this.catalogForProduct(a, productId, { channels, pricing })).filter((d) => d.fit !== 'weak').map((d) => d.slug);
+    r.destinations = dests.length;
+    if (!dests.length) {
+      r.state = created ? 'created' : 'exists';
+      r.error = 'no free destination fits this product';
+      return;
+    }
+
+    // 6. Plan, approve and start — no human step.
+    const plan = await this.campaignPlan(a, { productId, destinations: dests, channels, includeUnknownPricing: pricing.includes('unknown') });
+    r.campaign_id = plan.campaign.id;
+    if (plan.counts.executable === 0) {
+      const dupes = plan.targets.filter((t) => t.blockers.some((b) => b.startsWith('duplicate'))).length;
+      r.state = created ? 'created' : 'exists';
+      r.error = dupes ? `already submitted everywhere that fits (${dupes})` : 'nothing could be queued for this product';
+      return;
+    }
+    const req = await this.approvalRequest(a, plan.campaign.id);
+    await this.approvalGrant(a, plan.campaign.id, req.scope_hash);
+    const run = await this.campaignRun(a, plan.campaign.id);
+    r.queued = run.queued;
+    r.state = 'launched';
+  }
 
   // ── Catalog ──
   catalogSearch = (query?: string, limit?: number, offset?: number, filter: { channels?: string[]; pricing?: string[] } = {}) =>
@@ -631,6 +749,51 @@ export class SubmitFleet {
     checks.push({ check: 'release_coverage', ok: cov.status === 'release_ready', detail: `${cov.release_qualifying}/${cov.release_minimum} qualifying (${cov.status})` });
     return checks;
   };
+}
+
+/** The most URLs one productBatchLaunch call will take; the rest of a longer paste is ignored. */
+export const BATCH_MAX = 100;
+
+export interface BatchLaunchResult {
+  /** The line as pasted. */
+  input: string;
+  /** The normalized https URL, or null when the line was not a URL or domain. */
+  url: string | null;
+  /**
+   * launched: a campaign was approved and started.
+   * created / exists: the product is ready but nothing was queued (no fit, or already submitted);
+   *   created means this run made the product, exists means it was already there.
+   * skipped: a duplicate of an earlier line in the same paste.
+   * failed: see error.
+   */
+  state: 'launched' | 'created' | 'exists' | 'skipped' | 'failed';
+  product_id?: string;
+  campaign_id?: string;
+  /** Fitting free destinations found for the product. */
+  destinations?: number;
+  /** Submissions queued when the campaign started. */
+  queued?: number;
+  error?: string;
+}
+
+/**
+ * A pasted line into a normalized https URL, or null when it is not a URL or a domain.
+ * Bare domains ("acme.com", "acme.com/launch") get https://; a scheme other than http(s) is rejected.
+ */
+export function normalizeLaunchUrl(raw: string): string | null {
+  const t = raw.trim().replace(/^[<([]+|[>)\].,;]+$/g, '');
+  if (!t) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`;
+  let u: URL;
+  try {
+    u = new URL(withScheme);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  // A hostname with no dot ("localhost", "foo") is not a public product site.
+  if (!u.hostname.includes('.') || u.hostname.endsWith('.')) return null;
+  return u.toString();
 }
 
 function safeHttpUrl(raw: string): string {
