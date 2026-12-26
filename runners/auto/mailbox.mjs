@@ -8,10 +8,12 @@ const strip = (s) => String(s ?? '').replace(/<(style|script)[\s\S]*?<\/\1>/gi, 
 
 export function parse(m) {
   const raw = `${m.html ?? ''} ${m.text ?? ''}`;
+  // A mailer's tracking address says nothing; the words on the button do.
+  const named = new Map([...String(m.html ?? '').matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)].map((x) => [x[1].replace(/&amp;/g, '&'), strip(x[2])]));
   const links = [...new Set((raw.match(/https?:\/\/[^\s"'<>)\]]+/g) ?? []).map((u) => u.replace(/&amp;/g, '&')))].filter((u) => !/\.(png|jpe?g|gif|svg|css|woff2?)(\?|$)|unsubscribe|w3\.org|schemas\.|fonts\.|preferences|privacy|terms|(twitter|x|facebook|linkedin|instagram)\.com/i.test(u));
-  const good = (u) => (/verif|confirm|activat|magic|token|auth|callback|login|signin|sign-in/i.test(u) ? 0 : 1);
+  const good = (u) => (/verif|confirm|activat|magic|token|auth|callback|login|signin|sign-in|reset|password/i.test(u) || /verif|confirm|activat|sign ?in|log ?in|magic|reset|continue to|get started/i.test(named.get(u) ?? '') ? 0 : 1);
   const text = strip(m.text || m.html);
-  const codes = [...new Set([...text.matchAll(/(?:code|otp|pin)\D{0,40}\b(\d{4,8})\b|^\s*(\d{4,8})\s*$/gim)].map((x) => x[1] ?? x[2]))];
+  const codes = [...new Set([...`${m.subject ?? ''}\n${text}`.matchAll(/(?:code|otp|pin)\D{0,40}\b(\d{4,8})\b|\b(\d{4,8})\b is your|^\s*(\d{4,8})\s*$/gim)].map((x) => x[1] ?? x[2] ?? x[3]))];
   return { links: links.sort((a, b) => good(a) - good(b)).filter((u) => good(u) === 0 || links.length <= 2), codes, text, subject: m.subject ?? '', from: typeof m.from === 'string' ? m.from : JSON.stringify(m.from ?? '') };
 }
 
@@ -42,9 +44,9 @@ export function mailbox() {
   return {
     poll,
     /** The newest message to this address since a moment, if it has a link or a code to act on. */
-    for: (address) => async ({ since }) => {
+    for: (address) => async ({ since, used }) => {
       await poll().catch(() => {});
-      return kept.filter((m) => m.to === address && m.at >= since - 60_000 && (m.links.length || m.codes.length)).at(-1) ?? null;
+      return kept.filter((m) => !used?.has(m) && m.to === address && m.at >= since - 60_000 && (m.links.length || m.codes.length)).at(-1) ?? null;
     },
   };
 }

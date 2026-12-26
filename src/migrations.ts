@@ -512,4 +512,9 @@ CREATE TABLE directory_accounts (
     version: 11,
     sql: `ALTER TABLE auto_settings ADD COLUMN forward_to TEXT`,
   },
+  {
+    // Which engine did a run: what an older one stopped at before sending anything, a newer one may try again.
+    version: 12,
+    sql: `ALTER TABLE auto_runs ADD COLUMN engine INTEGER NOT NULL DEFAULT 1`,
+  },
 ];

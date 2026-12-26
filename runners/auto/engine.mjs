@@ -1,6 +1,6 @@
 // Files one product on one directory: read the page, fill what is asked from the approved facts, send
 // it, and believe only what the directory then says. Every way it can end is a status and a reason.
-import { complaints, confirmation, factFor, freeWay, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, submitButton, wayIn } from './page.mjs';
+import { authLink, complaints, confirmation, factFor, freeWay, HEARD, heard, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, stopped, submitButton, WATCH, wayIn } from './page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keyOf = (f) => `${f.type}|${(f.label || f.hint || f.name).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)}`;
@@ -8,7 +8,7 @@ const PLACEHOLDER = /^(select|choose|pick|please|--|—|none|all\b|\.\.\.)/i;
 
 /**
  * @param {{ browser: any, url: string, facts: Record<string,string>, about: string, ask: Function, mail: (o: {since: number, host: string}) => Promise<{links: string[], codes: string[]} | null>,
- *   account: {email: string, username: string, password: string, known: boolean}, recipe?: any, logo?: () => Promise<{name: string, type: string, base64: string} | null>, settleMs?: number, log?: Function }} o
+ *   account: {email: string, username: string, password: string, known: boolean}, recipe?: any, pictures?: Record<'logo'|'shot', {name: string, type: string, base64: string} | null>, settleMs?: number, log?: Function }} o
  */
 export async function submit(o) {
   const { browser: b, facts, account } = o;
@@ -21,8 +21,10 @@ export async function submit(o) {
   const seen = new Set();
   const host = new URL(o.url).hostname.replace(/^www\./, '');
   const end = (status, reason, extra = {}) => ({ status, reason, recipe: Object.keys(learned).length ? { v: 1, map: learned } : null, usedAccount, ...extra });
-  let signedIn = false, imported = 0;
-  let usedAccount = account.known, triedSignup = false, triedLogin = false, sent = 0, mailChecks = 0;
+  let signedIn = false, imported = 0, usedAccount = account.known, sent = 0, mailChecks = 0;
+  // The address is this customer's own at in.submitfleet.com, so an account under it is one we made.
+  const auth = { signup: 0, login: 0, email: 0, reset: '', mine: account.known, exists: false, steps: 0, why: '' };
+  const tried = new Set(), usedMail = new Set();
 
   const read = async () => {
     let p = await b.eval(READ);
@@ -52,6 +54,7 @@ export async function submit(o) {
     for (const f of p.fields) {
       if (f.type === 'combo') continue;
       if (f.type === 'radio' || f.type === 'checkbox') continue;
+      if (f.type === 'file') { const w = factFor(f) ?? (o.pictures && !f.label ? 'shot' : null); if (o.pictures?.[w]) plan.set(f.n, { fact: w }); else if (f.required) open.push(f); continue; }
       const known = learned[keyOf(f)];
       const fact = known?.fact ?? (f.options ? null : factFor(f));
       if (known?.option && f.options?.includes(known.option)) plan.set(f.n, { option: known.option });
@@ -72,9 +75,10 @@ export async function submit(o) {
       }
       try {
         if (f.type === 'file') {
-          const img = a.fact === 'logo' ? await o.logo?.() : null;
-          if (img) await b.eval(UPLOAD(f.n, img));
-          else if (f.required) missing.push(f.label || 'a file');
+          await b.eval(UPLOAD(f.n, o.pictures[a.fact]));
+          // It is usually sent to the site's storage at once.
+          await sleep(settle * 1.5);
+          filled.push(f.n);
           continue;
         }
         if (a.option) await b.select(f.n, a.option);
@@ -107,23 +111,41 @@ export async function submit(o) {
   // dry: say what would be sent, and send nothing (probe.mjs).
   const stop = (what, p, filled, go) => ({ status: 'dry', reason: `${what}: would press "${go?.text ?? 'nothing'}"`, map: filled.map((n) => { const f = p.fields.find((x) => x.n === n); return `${(f.label || f.hint || f.name).slice(0, 40)} <- ${learned[keyOf(f)]?.fact ?? learned[keyOf(f)]?.option ?? factFor(f)}`; }) });
   // Until something is pressed a lost browser costs nothing, and the submission can be tried again.
-  const click = async (btn, p) => { o.onAct?.(); seen.add(`${p.url}|${btn.text}`); await b.click(btn.n); await sleep(settle * 1.6); };
+  const click = async (btn, p) => { seen.add(`${p.url}|${btn.text}`); await b.click(btn.n); await sleep(settle * 1.6); };
+
+  /** Sends a form: from here on it may have arrived. */
+  const send = async (btn, p) => { o.onAct?.(); await b.eval(WATCH).catch(() => {}); await click(btn, p); };
+  const hear = () => b.eval(HEARD).catch(() => ({ alive: false, said: [], net: [] }));
 
   /** Opens the link, or types the code, that the directory mailed. */
   const verify = async (since) => {
-    for (let i = 0; i < 8; i++) {
-      const m = await o.mail({ since, host });
+    for (let i = 0; i < 12; i++) {
+      const m = await o.mail({ since, host, used: usedMail });
       if (m) {
         const p = await read();
-        if (kind(p) === 'code' && m.codes.length) {
-          const boxes = p.fields.filter((f) => f.max === 1);
+        const boxes = p.fields.filter((f) => f.max === 1);
+        const field = p.fields.find((f) => /code|otp|digit|token/i.test(`${f.label}${f.hint}${f.name}`)) ?? (kind(p) === 'code' ? p.fields[0] : null);
+        if (m.codes.length && (field || boxes.length >= 4)) {
+          usedMail.add(m);
           if (boxes.length >= 4) for (const [k, box] of boxes.entries()) await b.fill(box.n, m.codes[0][k] ?? '');
-          else await b.fill((p.fields.find((f) => /code|otp|digit/i.test(`${f.label}${f.hint}${f.name}`)) ?? p.fields[0]).n, m.codes[0]);
-          const go = submitButton(p, [p.fields[0].n]);
-          if (go) await click(go, p);
+          else await b.fill(field.n, m.codes[0]);
+          await sleep(settle);
+          const now = await read();
+          // Many send themselves after the last digit.
+          const go = now.url === p.url && submitButton(now, [(field ?? boxes[0]).n]);
+          if (go) await click(go, now);
           return true;
         }
-        if (m.links.length) { await b.goto(m.links[0]); await sleep(settle * 1.5); return true; }
+        if (m.links.length) {
+          usedMail.add(m);
+          await b.goto(m.links[0]);
+          await sleep(settle * 2);
+          // Some want a press on the page too, so that a mail scanner opening the link does not use it up.
+          const q = await read();
+          const yes = !q.fields.some((f) => f.type !== 'checkbox') && q.text.length < 1500 && q.buttons.find((x) => !x.off && !x.link && /^(confirm|verify|activate|continue|sign in|log in|yes|complete)/i.test(x.text) && !/google|github|apple/i.test(x.text));
+          if (yes) { await click(yes, q); await sleep(settle); }
+          return true;
+        }
       }
       await sleep(settle * 4);
     }
@@ -161,28 +183,55 @@ export async function submit(o) {
     if (k === 'sso') return end('needs_human', 'only signs in with Google, GitHub or similar', { outlook: 'sso' });
 
     if (k === 'signup' || k === 'login' || k === 'email_login' || k === 'code') {
-      if (signedIn && k !== 'code') return end('needs_human', 'the site signed us out again', { outlook: 'unclear' });
+      signedIn = false;
       if (p.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
-      if (k === 'login' && !account.known && !triedSignup) {
-        const join = p.buttons.find((x) => /sign ?up|create|register|join/i.test(x.text) && !seen.has(`${p.url}|${x.text}`));
-        if (join) { await click(join, p); continue; }
-      }
-      if ((k === 'signup' && triedSignup) || (k === 'login' && triedLogin) || mailChecks > 2) return end('needs_human', 'could not finish signing in', { outlook: 'unclear' });
+      const stuck = () => end('needs_human', auth.exists ? 'an account with this address already exists there' : `could not finish signing in${auth.why ? `: ${auth.why}` : ''}`.slice(0, 280), { outlook: 'unclear' });
+      if (++auth.steps > 9 || mailChecks > 4) return stuck();
       const since = Date.now() - 5000;
-      if (k !== 'code') {
-        const { filled, missing, go } = await fill(p);
-        if (missing.length || !filled.length || !go) return end('needs_human', missing.length ? `sign-up asks for: ${missing.slice(0, 3).join(', ')}` : 'could not fill the sign-up form', { outlook: 'unclear' });
+      const follow = async (want) => { const l = authLink(p, want, tried); if (!l) return false; tried.add(`${want}|${p.url}|${l.text}`); if (o.dry && want === 'reset') return false; await click(l, p); return true; };
+      if (k === 'code') {
+        mailChecks++;
+        if (!(await verify(since - 60_000))) return end('needs_human', 'the verification email did not arrive', { outlook: 'unclear' });
+      } else {
+        // A password page after a reset mail wants the new password, whatever it looks like.
+        const setting = auth.reset === 'mailed' && p.fields.some((f) => f.type === 'password');
+        const asking = auth.reset === 'asked' && k === 'email_login';
+        if (!setting && !asking) {
+          // Sign in where there is an account, make one where there is none, and only then a new password for our own.
+          const back = () => auth.mine && !auth.reset && follow('reset').then((y) => { if (y) auth.reset = 'asked'; return y; });
+          if (k === 'login') {
+            if (auth.mine ? auth.login : !auth.signup || auth.login) {
+              if (!auth.signup && (await follow('signup'))) continue;
+              if (auth.login && (await back())) continue;
+              if (auth.login) return stuck();
+            }
+          } else if (k === 'signup') {
+            if (auth.mine && !auth.login && (await follow('login'))) continue;
+            if (auth.signup) { if ((!auth.login && (await follow('login'))) || (await back()) || (auth.mine && !auth.reset && (await follow('login')))) continue; return stuck(); }
+          } else if (auth.email >= 2) return stuck();
+        }
+        const { filled, missing, go, now } = await fill(p);
+        if (missing.length || !filled.length || !go) {
+          log(`no way on: filled ${filled.length}, buttons ${now.buttons.filter((x) => !x.link).slice(0, 12).map((x) => `${x.text}${x.off ? ' (off)' : ''}`).join(' | ')}`);
+          return end('needs_human', missing.length ? `sign-up asks for: ${missing.slice(0, 3).join(', ')}` : 'could not fill the sign-up form', { outlook: 'unclear' });
+        }
         if (o.dry) return stop(k, p, filled, go);
-        if (k === 'signup') triedSignup = true; else triedLogin = true;
+        await b.eval(WATCH).catch(() => {});
         await click(go, p);
-        usedAccount = true;
-        const q = await read();
+        if (setting) { auth.reset = 'done'; auth.login = 0; } else if (asking) auth.reset = 'mailed'; else auth[k === 'email_login' ? 'email' : k]++;
+        const q = await read(), h = heard(await hear(), host);
         if (q.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
-        // An account that is there already and is not ours is left alone: its password is never reset.
-        if (complaints(p, q).some((c) => /already (exists|registered|taken|in use)/i.test(c))) return end('needs_human', 'an account with this address already exists there', { outlook: 'unclear' });
-        const asked = /check your (e-?mail|inbox)|verif(y|ication)|confirm your e-?mail|magic link|we('ve| have)? sent|enter the code|one-time/i.test(q.text.replace(p.text, '')) || kind(q) === 'code' || k === 'email_login';
-        if (asked) { mailChecks++; if (!(await verify(since))) return end('needs_human', 'the verification email did not arrive', { outlook: 'unclear' }); }
-      } else { mailChecks++; if (!(await verify(since - 60_000))) return end('needs_human', 'the verification email did not arrive', { outlook: 'unclear' }); }
+        const why = [...complaints(p, q), ...(h.refused ? [h.refused] : [])];
+        if (why.length) { auth.why = why[0]; log(`it said: ${why.join('; ').slice(0, 200)}`); }
+        if (k === 'signup' && !setting && why.some((c) => /already|exists|taken|in use/i.test(c))) { auth.exists = auth.mine = true; continue; }
+        if (k === 'signup') auth.mine = usedAccount = true;
+        if (k === 'login' && /not (verified|confirmed)|verify your e-?mail|confirm your e-?mail/i.test(why.join(' '))) auth.why = 'the address was never confirmed there';
+        const fresh = `${q.text.replace(p.text, '')} ${h.said ?? ''}`;
+        const mailed = /check your (e-?mail|inbox)|verif(y|ication)|confirm your e-?mail|magic link|we('ve| have)? sent|has been sent|link sent|enter the code|one-time/i.test(fresh) || kind(q) === 'code' || k === 'email_login';
+        if (mailed && !(k === 'login' && why.length)) { mailChecks++; if (!(await verify(since))) return end('needs_human', 'the verification email did not arrive', { outlook: 'unclear' }); if (k === 'email_login') usedAccount = true; }
+        if (asking) continue; // now at the page for the new password
+        if (setting || (why.length && k !== 'email_login')) { if (kind(await read()) === k && !setting) continue; }
+      }
       // Signed in: go to the form itself rather than wherever sign-in landed. Links tried before may lead there now.
       signedIn = true;
       seen.clear();
@@ -209,17 +258,17 @@ export async function submit(o) {
       }
       if (++sent > 4) return end('unconfirmed', 'the form kept asking for more');
       const since = Date.now() - 5000;
-      await click(go, p);
-      let q = await read();
-      for (let i = 0; i < 3 && !confirmation(before, q) && q.url === p.url && !complaints(before, q).length; i++) { await sleep(settle); q = await read(); }
+      await send(go, p);
+      let q = await read(), h = await hear(), word = heard(h, host);
+      for (let i = 0; i < 6 && !confirmation(before, q) && q.url === p.url && !complaints(before, q).length && !word.said && !word.refused; i++) { await sleep(settle); q = await read(); h = await hear(); word = heard(h, host); }
       lastForm = before;
       const own = await made(before, q);
       if (own) return own;
-      const said = confirmation(before, q);
+      const said = confirmation(before, q) ?? word.said;
       if (said && !/check your (e-?mail|inbox)/i.test(q.text.replace(before.text, ''))) return end('submitted', null, { confirmation: said, listing_url: q.url !== p.url ? q.url : null, outlook: 'works' });
       if (said) { await verify(since); return end('submitted', null, { confirmation: said, listing_url: null, outlook: 'works' }); }
       if (q.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
-      const why = complaints(before, q);
+      const why = [...complaints(before, q), ...(word.refused ? [word.refused] : []), ...(h.alive && !h.net.length ? stopped(q, filled) : [])];
       if (why.length) return end('needs_human', `the form refused it: ${why.join('; ')}`.slice(0, 280));
       const next = kind(q);
       if (next === 'payment') return end('skipped', 'only paid listings', { outlook: 'paid' });

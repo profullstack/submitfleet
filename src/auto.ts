@@ -133,7 +133,7 @@ export class Auto {
   // ── The worker's side ──
 
   /** One submission to do next, for the workspace that has waited longest, or null. */
-  async claim(worker: string): Promise<{ run_id: string; intent_id: string; workspace_id: string; mailbox: string; recipe: unknown; account: { email: string; username: string | null } | null } | null> {
+  async claim(worker: string, engine = 1): Promise<{ run_id: string; intent_id: string; workspace_id: string; mailbox: string; recipe: unknown; account: { email: string; username: string | null } | null } | null> {
     const now = nowIso(this.now);
     // A worker that died leaves its run open. It may have sent the form, so it is never tried again.
     await run(this.db, "UPDATE auto_runs SET status = 'unconfirmed', reason = 'the browser session ended early', finished_at = ?, view_url = NULL WHERE status = 'running' AND lease_expires_at < ?", now, now);
@@ -153,18 +153,20 @@ export class Auto {
          LEFT JOIN directory_memory m ON m.destination_id = d.id
          WHERE i.workspace_id = ? AND i.state = 'needs_human' AND i.mode = 'assisted' AND c.status = 'running'
            AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid'
-           AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id)
+           AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id AND NOT (r.status = 'needs_human' AND r.engine < ?))
            AND (m.outlook IS NULL OR m.outlook_at < ? OR m.outlook NOT IN ('captcha', 'sso', 'paid', 'no_form', 'blocked', 'community'))
          ORDER BY (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 40`,
-        w.workspace_id, this.ago(OUTLOOK_DAYS),
+        w.workspace_id, engine, this.ago(OUTLOOK_DAYS),
       );
       for (const i of rows) {
         const url = https(i.submission_url);
         if (!url || COMMUNITY.test(url.hostname)) continue;
+        // Stopped before anything was sent, by a worker that knew less: this try takes that one's place.
+        await run(this.db, "DELETE FROM auto_runs WHERE intent_id = ? AND status = 'needs_human' AND engine < ?", i.id, engine);
         const id = newId('run');
         // The unique index on intent_id settles two workers reaching for the same one.
-        const n = await run(this.db, `INSERT INTO auto_runs (id, workspace_id, campaign_id, intent_id, destination_id, status, worker, lease_expires_at, started_at)
-          VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?) ON CONFLICT DO NOTHING`, id, w.workspace_id, i.campaign_id, i.id, i.destination_id, worker, new Date(this.now() + LEASE_MS).toISOString(), now);
+        const n = await run(this.db, `INSERT INTO auto_runs (id, workspace_id, campaign_id, intent_id, destination_id, status, worker, engine, lease_expires_at, started_at)
+          VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING`, id, w.workspace_id, i.campaign_id, i.id, i.destination_id, worker, engine, new Date(this.now() + LEASE_MS).toISOString(), now);
         if (!n) continue;
         const account = await one<{ email: string; username: string | null }>(this.db, 'SELECT email, username FROM directory_accounts WHERE workspace_id = ? AND destination_id = ?', w.workspace_id, i.destination_id);
         return { run_id: id, intent_id: i.id, workspace_id: w.workspace_id, mailbox: w.mailbox, recipe: i.recipe_json ? JSON.parse(i.recipe_json) : null, account };

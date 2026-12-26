@@ -35,7 +35,8 @@ export const READ = `(() => {
     e.setAttribute('data-sf', ++n);
     fields.push({ n, type, label: l.slice(0, 200), name: e.name || e.id || '', hint: (e.placeholder || '').slice(0, 120), required: e.required || e.getAttribute('aria-required') === 'true' || /\\*\\s*$|\\*\\s|\\(required\\)/i.test(l), max: e.maxLength > 0 ? e.maxLength : null,
       value: ['checkbox', 'radio'].includes(type) ? (e.checked ? 'on' : '') : (e.value ?? txt(e)).slice(0, 60), option: ['checkbox', 'radio'].includes(type) ? e.value : undefined, accept: e.accept || undefined,
-      options: type === 'select' ? [...e.options].map((o) => txt(o)).filter(Boolean).slice(0, 80) : undefined, form: e.form ? [...document.forms].indexOf(e.form) : -1, bad: e.getAttribute('aria-invalid') === 'true' });
+      options: type === 'select' ? [...e.options].map((o) => txt(o)).filter(Boolean).slice(0, 80) : undefined, form: e.form ? [...document.forms].indexOf(e.form) : -1, bad: e.getAttribute('aria-invalid') === 'true',
+      stops: e.willValidate && !e.validity.valid && !(e.form && e.form.noValidate) ? e.validationMessage || 'is not filled in right' : '' });
   }
   // Dropdowns made of divs and buttons: what they show is their value until one is picked.
   for (const e of document.querySelectorAll('[role=combobox]:not(input),button[aria-haspopup=listbox],[aria-haspopup=listbox]:not(input),button[role=combobox]')) {
@@ -48,7 +49,7 @@ export const READ = `(() => {
     const t = (txt(e) || e.value || e.getAttribute('aria-label') || '').slice(0, 80);
     if (!t || !vis(e) || e.hasAttribute('data-sf')) continue;
     const link = e.tagName === 'A' ? e.href : null;
-    if (link && !/submit|add|list|post|sign|log ?in|register|join|get started|continue|free|account|launch/i.test(t)) continue;
+    if (link && !/submit|add|list|post|sign|log ?in|register|join|get started|continue|free|account|launch|forgot|reset|verify|confirm|activate/i.test(t)) continue;
     e.setAttribute('data-sf', ++n);
     buttons.push({ n, text: t, link, submit: e.type === 'submit', off: Boolean(e.disabled || e.getAttribute('aria-disabled') === 'true'), form: e.form ? [...document.forms].indexOf(e.form) : -1 });
     if (buttons.length > 90) break;
@@ -65,7 +66,11 @@ const words = (f) => `${f.label} ${f.hint} ${f.name.replace(/[_\-[\].]+|(?<=[a-z
 export function factFor(f) {
   const w = words(f);
   if (f.type === 'password') return 'account.password';
-  if (f.type === 'file') return has(/logo|icon|avatar|image|thumbnail/, w) && !has(/screenshot|gallery|cover|banner|video/, w) ? 'logo' : null;
+  if (f.type === 'file') {
+    if (has(/video|pdf|deck|document/, w) || (f.accept && !has(/image|png|jpe?g|webp|svg/i, f.accept))) return null;
+    if (has(/screenshot|gallery|cover|banner|preview|hero|product image|og image|featured image/, w)) return 'shot';
+    return has(/logo|icon|avatar|image|thumbnail|picture/, w) ? 'logo' : null;
+  }
   if (has(/coupon|promo code|discount|search|referr|captcha|phone|budget|newsletter/, w)) return null;
   if (has(/twitter|\bx (handle|account|profile|url|link)|@handle/, w)) return 'fact.x';
   if (has(/github/, w)) return 'fact.github';
@@ -103,7 +108,7 @@ export function kind(p) {
   if (has(/access denied|403 forbidden|you have been blocked|error 1020/i, `${p.title} ${p.text.slice(0, 300)}`) && !p.fields.length) return 'blocked';
   if (product >= 2 && !pass.length) return 'product_form';
   if (pass.length) return pass.length > 1 || has(/sign ?up|create (an |your )?account|register|join/i, `${p.title} ${p.url} ${p.buttons.filter((b) => b.submit).map((b) => b.text).join(' ')}`) ? 'signup' : 'login';
-  if (facts.has('account.email') && product === 0 && p.fields.length <= 3 && has(/sign|log ?in|magic|continue|account|code/i, `${p.title} ${p.url} ${p.buttons.map((b) => b.text).join(' ')}`)) return 'email_login';
+  if (facts.has('account.email') && product === 0 && p.fields.length <= 3 && has(/sign|log ?in|magic|continue|account|code|forgot|reset|password/i, `${p.title} ${p.url} ${p.buttons.map((b) => b.text).join(' ')}`)) return 'email_login';
   if (p.fields.length && p.fields.length <= 8 && p.fields.some((f) => has(/code|otp|digit/, words(f)) || f.max === 1)) return 'code';
   if (product === 1 && facts.has('url')) return 'product_form';
   if (p.buttons.some((b) => OAUTH.test(b.text)) && !p.fields.some((f) => f.type !== 'checkbox')) return 'sso';
@@ -116,7 +121,7 @@ export function submitButton(p, filled) {
   const forms = filled.map((n) => p.fields.find((f) => f.n === n)?.form).filter((x) => x !== undefined);
   const form = forms.sort((a, b) => forms.filter((x) => x === b).length - forms.filter((x) => x === a).length)[0];
   const score = (b) => {
-    if (b.link || OAUTH.test(b.text) || isPaidButton(b.text) || has(/cancel|back\b|reset|search|subscribe|log ?out|upload|add (another|more)|preview|close|menu|select|choose|pick|replace|play|watch|image|bold|italic|heading|quote|toggle/i, b.text)) return -1;
+    if (b.link || OAUTH.test(b.text) || isPaidButton(b.text) || has(/cancel|back\b|reset(?! (my |your )?password| link| instructions)|search|subscribe|log ?out|upload|add (another|more)|preview|close|menu|select|choose|pick|replace|play|watch|image|bold|italic|heading|quote|toggle/i, b.text)) return -1;
     // Beside a form of its own, only its own buttons send it.
     if (form >= 0 && b.form !== form && own.some((x) => x.form === form && !x.link)) return -1;
     return (b.submit ? 3 : 0) + (b.form === form && form !== -1 ? 3 : 0) + (has(/submit|send|publish|list (my|your|it)|add (my|your|tool|product|startup|site)|launch/i, b.text) ? 4 : 0) + (has(/next|continue|save|create|sign ?up|register|log ?in|sign ?in|verify|confirm|get started/i, b.text) ? 2 : 0) + (has(/free/i, b.text) ? 2 : 0);
@@ -163,6 +168,45 @@ export function ownPage(before, after, name) {
   const u = new URL(after.url);
   return `${u.origin}${u.pathname.replace(/\/(plans?|pricing|edit|success|done|share|badge|dashboard|settings|upgrade|checkout)\/?$/i, '')}`;
 }
+/** The link that leads from one way of signing in to another. */
+export function authLink(p, want, tried) {
+  const re = { signup: /sign ?up|create (an |your )?(free )?account|register|\bjoin\b|new here/i, login: /^(sign|log) ?in\b|already (have|registered|a member)|(sign|log) ?in (here|instead|now)/i, reset: /forgot|reset (my |your )?password|(can.?t|trouble) (sign|log)/i }[want];
+  return p.buttons.find((b) => !b.off && !b.submit && re.test(b.text) && !OAUTH.test(b.text) && !tried.has(`${want}|${p.url}|${b.text}`)) ?? null;
+}
+
+/** Runs in the page before a form is sent: remembers messages that come and go, and what the site answered. */
+export const WATCH = `(() => {
+  const w = window.__sf = window.__sf || { on: false, said: [], net: [] };
+  w.said.length = 0; w.net.length = 0;
+  if (w.on) return '1';
+  w.on = true;
+  const add = (t) => { t = String(t || '').replace(/\\s+/g, ' ').trim(); if (t.length > 3 && t.length < 400 && w.said.length < 80) w.said.push(t); };
+  new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') add(m.target.data); for (const n of m.addedNodes) if (n.nodeType === 3) add(n.data); else if (n.nodeType === 1 && !/^(SCRIPT|STYLE|LINK)$/.test(n.tagName)) add(n.innerText || n.textContent); } }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  const net = (method, url, status, body) => { try { if (!/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET') && w.net.length < 20) w.net.push({ host: new URL(url, location.href).hostname, status, body: String(body || '').slice(0, 600) }); } catch {} };
+  const F = window.fetch;
+  window.fetch = async function (i, o) { const r = await F.apply(this, arguments); try { r.clone().text().then((t) => net((o && o.method) || (i && i.method), (i && i.url) || i, r.status, t), () => {}); } catch {} return r; };
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) { this.addEventListener('loadend', () => { let t = ''; try { t = this.responseText; } catch {} net(m, u, this.status, t); }); return open.apply(this, arguments); };
+  return '1';
+})()`;
+export const HEARD = `JSON.stringify(window.__sf ? { alive: true, said: window.__sf.said, net: window.__sf.net } : { alive: false, said: [], net: [] })`;
+
+const NO = /error|fail|invalid|required|wrong|unable|could ?n.t|can ?not|too (short|long|many)|not (allowed|valid|found)|already|please /i;
+/** What a passing message or the site's own answer says about the form: { said } it has it, { refused } it does not. */
+export function heard(h, pageHost) {
+  const base = (x) => x.split('.').slice(-2).join('.');
+  for (const t of h.said) if (t.length < 200 && !NO.test(t) && !/submitting|sending|newsletter|subscri|cookie|free submission|get submitted/i.test(t) && /\b(submitted|submission (received|saved|created)|received your|successfully|success!|thank(s| you)|added to (the )?(queue|directory))\b/i.test(t)) return { said: t };
+  for (const n of h.net.filter((x) => base(x.host) === base(pageHost) || /supabase|convex|firebase|formspree|tally|airtable/.test(x.host))) {
+    const m = n.body.match(/"(?:message|error|detail|msg|description)"\s*:\s*"([^"]{4,200})"/i)?.[1];
+    if (n.status >= 400 && n.status !== 404) return { refused: `the site answered ${n.status}${m ? `: ${m}` : ''}` };
+    if (n.status < 300 && m && !NO.test(m) && /submitted|received|success|thank|review|added/i.test(m)) return { said: m };
+  }
+  const t = h.said.find((x) => x.length < 160 && NO.test(x) && !/required fields? (are )?marked/i.test(x));
+  return t ? { refused: t } : {};
+}
+/** Fields the browser itself would not send the form without. Only when what was typed is still there. */
+export const stopped = (q, filled) => (filled.some((n) => q.fields.find((f) => f.n === n)?.value) ? q.fields.filter((f) => f.stops && !filled.includes(f.n)).map((f) => `${(f.label || f.hint || f.name).slice(0, 60)}: ${f.stops}`) : []);
+
 /** The free way on, where a plan has to be picked after the form. */
 export const freeWay = (p, seen) => p.buttons.find((b) => !b.off && !seen.has(`${p.url}|${b.text}`) && has(/\bfree\b|no,? thanks|skip|maybe later|not now|continue without/i, b.text) && !has(/free (tools?|trial|seo|guide)|\$[1-9]/i, b.text)) ?? null;
 

@@ -12,3 +12,11 @@ rented for that customer alone, and reports what the directory said.
 - `mailbox.mjs` reads verification mail to `*@in.submitfleet.com`.
 
 `node selftest.mjs` runs the engine against a practice site in a local TronBrowser. Service: `submitfleet-auto.service`.
+
+## Accounts, pictures and second tries
+
+- One password per customer address and directory, worked out from `SF_ACCOUNT_SECRET` each time; nothing is stored.
+  Keep that secret when other keys are rotated: with a new one every account goes through "forgot password" once.
+- The logo comes from the product (or its page's icon); the screenshot is taken in the rented browser.
+- `ENGINE` in `worker.mjs`: raise it when the engine learns something. What an older one stopped at before sending
+  anything (`needs_human`) is then handed out once more. Forms that may have arrived never are.
