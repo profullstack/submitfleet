@@ -34,6 +34,8 @@ async function api(path, body) {
       const r = await fetch(`${URL_}/worker/v1${path}`, { method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(30_000) });
       if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
+      // The first try arrived, only its answer did not.
+      if (r.status === 404 && i && /finish|release/.test(path)) return j;
       if (!r.ok) throw Object.assign(new Error(`${path}: ${j.message ?? j.error}`), { final: true });
       return j;
     } catch (e) {
@@ -44,7 +46,7 @@ async function api(path, body) {
 }
 
 // Raised when the engine learns something new: what an older one could not finish is then tried once more.
-const ENGINE = 3;
+const ENGINE = 4;
 // One password per address and directory, worked out again each time: nothing to store, and the next product
 // of the same customer can sign in to the account the first one made.
 const passwordFor = (mailbox, host) => `${createHmac('sha256', process.env.SF_ACCOUNT_SECRET || KEY).update(`${mailbox}|${host}`).digest('base64url').slice(0, 16)}a7!Z`;

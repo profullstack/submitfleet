@@ -517,4 +517,25 @@ CREATE TABLE directory_accounts (
     version: 12,
     sql: `ALTER TABLE auto_runs ADD COLUMN engine INTEGER NOT NULL DEFAULT 1`,
   },
+  {
+    // General words on four directories' pages were taken for a confirmation (2026-12-26). Those forms may or may
+    // not have arrived, so they go back to unconfirmed, are not sent again, and are not counted as submitted.
+    version: 13,
+    sql: `CREATE TABLE auto_misread AS SELECT id AS run_id, intent_id, destination_id, confirmation FROM auto_runs WHERE status = 'submitted' AND (
+  confirmation LIKE '%No refunds once your listing is live%' OR confirmation LIKE '%We check every directory by hand%' OR confirmation LIKE '%thanks, submit for free review%'
+  OR confirmation LIKE '%Free listings join the review queue once%' OR confirmation LIKE '%Free launches go live after admin review%');
+
+INSERT INTO intent_events (intent_id, at, kind, from_state, to_state, data_json)
+  SELECT m.intent_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'correction', 'submitted', 'needs_human', json_object('reason', 'the confirmation was misread', 'run', m.run_id, 'read', m.confirmation)
+  FROM auto_misread m JOIN intents i ON i.id = m.intent_id WHERE i.state = 'submitted' AND i.receipt_id = 'auto:' || m.run_id;
+
+UPDATE intents SET state = 'needs_human', reason_code = 'auto_unconfirmed', receipt_id = NULL, submitted_at = NULL, listing_url = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE state = 'submitted' AND id IN (SELECT intent_id FROM auto_misread) AND receipt_id IN (SELECT 'auto:' || run_id FROM auto_misread);
+
+UPDATE auto_runs SET status = 'unconfirmed', reason = 'the site did not clearly confirm it', confirmation = NULL WHERE id IN (SELECT run_id FROM auto_misread);
+
+UPDATE directory_memory SET outlook = 'unclear', recipe_json = NULL WHERE destination_id IN (SELECT destination_id FROM auto_misread);
+
+UPDATE auto_runs SET status = 'needs_human', reason = 'a picture was too large to send' WHERE status = 'failed' AND reason LIKE '%command is too long%'`,
+  },
 ];

@@ -62,6 +62,8 @@ export const READ = `(() => {
 })()`;
 
 const has = (re, s) => re.test(s || '');
+// A form for something else than a product: a directory's own directory, its agencies, its newsletter.
+const OTHER = /(add|list|submit|claim|promote) (your|a|my) (own )?(directory|agency|newsletter|blog|job|event|podcast|community|channel)\b|for[- ]directories/i;
 const words = (f) => `${f.label} ${f.hint} ${f.name.replace(/[_\-[\].]+|(?<=[a-z])(?=[A-Z])/g, ' ')}`.toLowerCase();
 
 /** The approved fact a field asks for, by its own words. Null when the words do not settle it. */
@@ -109,6 +111,7 @@ export function kind(p) {
   if (has(/checkout\.stripe|paypal\.com|lemonsqueezy|paddle\.com|gumroad\.com\/checkout/, p.url)) return 'payment';
   if (has(/just a moment|verify(ing)? you are human|checking your browser|attention required/i, `${p.title} ${p.text.slice(0, 300)}`) && p.fields.length < 3) return 'challenge';
   if (has(/access denied|403 forbidden|you have been blocked|error 1020/i, `${p.title} ${p.text.slice(0, 300)}`) && !p.fields.length) return 'blocked';
+  if (has(OTHER, `${p.title} ${p.url}`) && !pass.length) return 'other';
   if (product >= 2 && !pass.length) return 'product_form';
   if (pass.length) return pass.length > 1 || has(/sign ?up|create (an |your )?account|register|join/i, `${p.title} ${p.url} ${p.buttons.filter((b) => b.submit).map((b) => b.text).join(' ')}`) ? 'signup' : 'login';
   if (facts.has('account.email') && product === 0 && p.fields.length <= 3 && has(/sign|log ?in|magic|continue|account|code|forgot|reset|password/i, `${p.title} ${p.url} ${p.buttons.map((b) => b.text).join(' ')}`)) return 'email_login';
@@ -146,19 +149,29 @@ export const OPTIONS = `(() => { let n = 9000; return JSON.stringify([...documen
 
 /** A link or button that leads toward the submission form. */
 export function wayIn(p, seen, signedIn = false) {
-  const fresh = p.buttons.filter((b) => !isPaidButton(b.text) && !seen.has(`${p.url}|${b.text}`) && !OAUTH.test(b.text));
+  const fresh = p.buttons.filter((b) => !isPaidButton(b.text) && !seen.has(`${p.url}|${b.text}`) && !OAUTH.test(b.text) && !OTHER.test(`${b.text} ${b.link ?? ''}`)
+    // The button of a form with fields sends that form; it does not lead to another.
+    && !(b.submit && b.form >= 0 && p.fields.some((f) => f.form === b.form)));
   const to = fresh.find((b) => has(/\bsubmit\b|\badd (your|a|my)\b|\blist (your|a|my)\b|\b(new|post a) (listing|product|tool|launch)\b|\blaunch (your|now|a)\b/i, b.text));
   if (to || signedIn) return to ?? null;
   return fresh.find((b) => has(/sign ?up|create (an )?account|register|get started|join/i, b.text)) ?? fresh.find((b) => has(/free/i, b.text)) ?? fresh.find((b) => has(/^(sign|log) ?in$/i, b.text)) ?? null;
 }
 
 const DONE = /(thank(s| you)[^.!?\n]{0,120}|[^.!?\n]{0,80}(successfully (submitted|added|sent|received|listed|created)|(has|have) been (submitted|received|added|sent|listed)|submission (received|sent|complete|successful|confirmed)|we('| wi)ll (review|get back|be in touch|email)|(pending|under|in|awaiting) (review|approval|moderation)|in the (review )?queue|is (now )?live)[^.!?\n]{0,120})/gi;
+const SURE = /(has|have) been (successfully )?(submitted|received|added|sent|listed)|successfully (submitted|added|sent|received|listed|created)|submission (was )?(received|sent|complete|successful|confirmed)|thank(s| you)( so much| very much)? for (submitting|adding|listing|your (submission|listing|product|tool))|\byour [^.!?]{1,40} (is|are) (now )?(in|under|pending|awaiting)\b/i;
+/** Is this about the form just sent, or about how the site works in general ("no refunds once your listing is live")? */
+export function meant(q) {
+  if (/\bno,? thanks|^\s*thanks,? (submit|continue|skip)/i.test(q)) return false;
+  const m = q.match(SURE);
+  if (m) return !/\b(once|if|when|until|after|before)\b/i.test(q.slice(0, m.index));
+  return !/\b(once|if|when|until|after|before|every|each|unless|refunds?|free (launches|listings|submissions)|(sign|log) in|no badge)\b|\$\d/i.test(q);
+}
 /** The directory's words that it has the submission: only ones that were not on the page before it was sent. */
 export function confirmation(before, after) {
   const old = before.text.toLowerCase();
   for (const m of after.text.matchAll(DONE)) {
     const q = m[0].trim();
-    if (!old.includes(q.toLowerCase()) && !/thank(s| you) for (visiting|your interest|subscribing)|cookie|newsletter/i.test(q)) return q.slice(0, 280);
+    if (!old.includes(q.toLowerCase()) && meant(q) && !/thank(s| you) for (visiting|your interest|subscribing)|cookie|newsletter/i.test(q)) return q.slice(0, 280);
   }
   return null;
 }
@@ -198,11 +211,11 @@ const NO = /error|fail|invalid|required|wrong|unable|could ?n.t|can ?not|too (sh
 /** What a passing message or the site's own answer says about the form: { said } it has it, { refused } it does not. */
 export function heard(h, pageHost) {
   const base = (x) => x.split('.').slice(-2).join('.');
-  for (const t of h.said) if (t.length < 200 && !NO.test(t) && !/submitting|sending|newsletter|subscri|cookie|free submission|get submitted/i.test(t) && /\b(submitted|submission (received|saved|created)|received your|successfully|success!|thank(s| you)|added to (the )?(queue|directory))\b/i.test(t)) return { said: t };
+  for (const t of h.said) if (t.length < 200 && meant(t) && !NO.test(t) && !/submitting|sending|newsletter|subscri|cookie|free submission|get submitted/i.test(t) && /\b(submitted|submission (received|saved|created)|received your|successfully|success!|thank(s| you)|added to (the )?(queue|directory))\b/i.test(t)) return { said: t };
   for (const n of h.net.filter((x) => base(x.host) === base(pageHost) || /supabase|convex|firebase|formspree|tally|airtable/.test(x.host))) {
     const m = n.body.match(/"(?:message|error|detail|msg|description)"\s*:\s*"([^"]{4,200})"/i)?.[1];
     if (n.status >= 400 && n.status !== 404) return { refused: `the site answered ${n.status}${m ? `: ${m}` : ''}` };
-    if (n.status < 300 && m && !NO.test(m) && /submitted|received|success|thank|review|added/i.test(m)) return { said: m };
+    if (n.status < 300 && m && meant(m) && !NO.test(m) && /submitted|received|success|thank|review|added/i.test(m)) return { said: m };
   }
   const t = h.said.find((x) => x.length < 160 && NO.test(x) && !/required fields? (are )?marked/i.test(x));
   return t ? { refused: t } : {};
