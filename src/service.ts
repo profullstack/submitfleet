@@ -263,15 +263,18 @@ export class SubmitFleet {
     return results;
   };
 
-  /** One URL's full create-approve-launch chain, writing its outcome into `r`. */
+  /**
+   * One URL's full create-approve-launch chain, writing its outcome into `r`.
+   *
+   * The two network-bound steps — reading the page and fetching a logo — are each given a
+   * short deadline and treated as best effort, so a slow or unresponsive site can never make
+   * the whole request outlast a proxy's timeout. The launch itself (create, approve, plan,
+   * approve, run) is a few local writes and runs first, so the campaign is recorded before any
+   * logo work; a logo that does not arrive in time is simply left for later, never a failure.
+   */
   private async launchOneFromUrl(a: Actor, url: string, channels: string[], pricing: string[], r: BatchLaunchResult): Promise<void> {
-    // 1. Read the page — best effort; a product can still be made from the URL alone.
-    let facts: Awaited<ReturnType<typeof extractFacts>> | null = null;
-    try {
-      facts = await extractFacts(url, this.config.publicFetch);
-    } catch {
-      facts = null;
-    }
+    // 1. Read the page — best effort and time-boxed; a product can still be made from the URL alone.
+    const facts = await withDeadline(extractFacts(url, this.config.publicFetch).catch(() => null), BATCH_EXTRACT_MS, null);
 
     // 2. Create the product, or reuse the one this URL already has.
     const host = new URL(url).hostname.replace(/^www\./, '');
@@ -294,41 +297,38 @@ export class SubmitFleet {
     }
     r.product_id = productId;
 
-    // 3. Logo — best effort, and only for a product this run created.
-    if (created && facts?.icon_candidates?.length) {
-      try {
-        await this.productLogoFromCandidates(a, productId, facts.icon_candidates);
-      } catch {
-        /* a listing can be made without a logo */
-      }
-    }
-
-    // 4. Approve the facts so a campaign may run.
+    // 3. Approve the facts so a campaign may run.
     await products.approveProductFacts(this.db, a.workspaceId, productId, a.id);
 
-    // 5. Pick the free, fitting destinations — exactly what the launch planner selects by default.
+    // 4. Pick the free, fitting destinations — exactly what the launch planner selects by default.
     const dests = (await this.catalogForProduct(a, productId, { channels, pricing })).filter((d) => d.fit !== 'weak').map((d) => d.slug);
     r.destinations = dests.length;
-    if (!dests.length) {
+    if (dests.length) {
+      // 5. Plan, approve and start — no human step. This is the work that must be recorded.
+      const plan = await this.campaignPlan(a, { productId, destinations: dests, channels, includeUnknownPricing: pricing.includes('unknown') });
+      r.campaign_id = plan.campaign.id;
+      if (plan.counts.executable === 0) {
+        const dupes = plan.targets.filter((t) => t.blockers.some((b) => b.startsWith('duplicate'))).length;
+        r.state = created ? 'created' : 'exists';
+        r.error = dupes ? `already submitted everywhere that fits (${dupes})` : 'nothing could be queued for this product';
+      } else {
+        const req = await this.approvalRequest(a, plan.campaign.id);
+        await this.approvalGrant(a, plan.campaign.id, req.scope_hash);
+        const run = await this.campaignRun(a, plan.campaign.id);
+        r.queued = run.queued;
+        r.state = 'launched';
+      }
+    } else {
       r.state = created ? 'created' : 'exists';
       r.error = 'no free destination fits this product';
-      return;
     }
 
-    // 6. Plan, approve and start — no human step.
-    const plan = await this.campaignPlan(a, { productId, destinations: dests, channels, includeUnknownPricing: pricing.includes('unknown') });
-    r.campaign_id = plan.campaign.id;
-    if (plan.counts.executable === 0) {
-      const dupes = plan.targets.filter((t) => t.blockers.some((b) => b.startsWith('duplicate'))).length;
-      r.state = created ? 'created' : 'exists';
-      r.error = dupes ? `already submitted everywhere that fits (${dupes})` : 'nothing could be queued for this product';
-      return;
+    // 6. Logo — best effort, time-boxed, and only for a product this run created. It comes after
+    // the launch so a slow icon host can never delay or undo the campaign, and the top few
+    // candidates are tried within one short budget rather than each at the full fetch timeout.
+    if (created && facts?.icon_candidates?.length) {
+      await withDeadline(this.productLogoFromCandidates(a, productId, facts.icon_candidates.slice(0, 3)).then(() => true, () => false), BATCH_LOGO_MS, false);
     }
-    const req = await this.approvalRequest(a, plan.campaign.id);
-    await this.approvalGrant(a, plan.campaign.id, req.scope_hash);
-    const run = await this.campaignRun(a, plan.campaign.id);
-    r.queued = run.queued;
-    r.state = 'launched';
   }
 
   // ── Catalog ──
@@ -753,6 +753,32 @@ export class SubmitFleet {
 
 /** The most URLs one productBatchLaunch call will take; the rest of a longer paste is ignored. */
 export const BATCH_MAX = 100;
+/** Per-URL time budget for reading the page; after this the product is made from the URL alone. */
+const BATCH_EXTRACT_MS = 6000;
+/** Per-URL time budget for fetching a logo; after this the product simply launches without one. */
+const BATCH_LOGO_MS = 4000;
+
+/**
+ * Resolves to the promise's value, or to `onTimeout` if it has not settled within `ms`.
+ * The underlying promise keeps running (its result is just no longer awaited) and a late
+ * rejection is swallowed, so a slow network call can never reject into the request or make it
+ * outlast a proxy timeout. Used only for best-effort, non-essential work.
+ */
+function withDeadline<T>(p: Promise<T>, ms: number, onTimeout: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(onTimeout), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(onTimeout);
+      },
+    );
+  });
+}
 
 export interface BatchLaunchResult {
   /** The line as pasted. */
