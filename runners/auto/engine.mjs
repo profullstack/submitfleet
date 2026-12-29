@@ -25,6 +25,8 @@ export async function submit(o) {
   const end = (status, reason, extra = {}) => ({ status, reason, recipe: Object.keys(learned).length ? { v: 1, map: learned } : null, usedAccount, ...extra,
     evidence: status === 'submitted' ? null : { url: last?.url, title: last?.title?.slice(0, 120), kind: last ? kind(last) : null, text: last?.text?.slice(0, 700), fields: last?.fields?.slice(0, 14).map((f) => `${f.type}:${(f.label || f.hint || f.name).slice(0, 40)}${f.required ? '*' : ''}`), buttons: last?.buttons?.filter((x) => !x.link).slice(0, 14).map((x) => `${x.text.slice(0, 30)}${x.off ? ' (off)' : ''}`), links: last?.buttons?.filter((x) => x.link).slice(0, 14).map((x) => x.text.slice(0, 30)), said: lastHeard?.said?.slice(-6), net: lastHeard?.net?.slice(-6).map((n) => `${n.status} ${n.host}${n.path ?? ''} ${String(n.body).slice(0, 120)}`) } });
   let signedIn = false, imported = 0, usedAccount = account.known, sent = 0, mailChecks = 0, solved = 0, guessed = false;
+  // The site asked for a CAPTCHA the page did not show: solve the one it holds before the next press.
+  let asked = false;
   // The address is this customer's own at in.submitfleet.com, so an account under it is one we made.
   const auth = { signup: 0, login: 0, email: 0, reset: '', mine: account.known, exists: false, steps: 0, why: '' };
   const tried = new Set(), usedMail = new Set();
@@ -280,7 +282,8 @@ export async function submit(o) {
         }
         if (o.dry) return stop(k, p, filled, go);
         // Solved last, so the answer is fresh when the form goes.
-        if (p.captcha && !(await pass(p))) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
+        if ((p.captcha || asked) && !(await pass(p))) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
+        asked = false;
         await b.eval(WATCH).catch(() => {});
         await click(go, p);
         if (setting) { auth.reset = 'done'; auth.login = 0; } else if (asking) auth.reset = 'mailed'; else auth[k === 'email_login' ? 'email' : k]++;
@@ -289,7 +292,10 @@ export async function submit(o) {
         if (q.captcha && !p.captcha && o.captcha && solved < 3) { auth[k === 'email_login' ? 'email' : k] = Math.max(0, auth[k === 'email_login' ? 'email' : k] - 1); continue; }
         if (q.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
         const why = [...complaints(p, q), ...(h.refused ? [h.refused] : [])];
-        if (/captcha|turnstile|are you (a )?(human|robot)/i.test(why.join(' '))) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
+        if (/captcha|turnstile|are you (a )?(human|robot)/i.test(why.join(' '))) {
+          if (o.captcha && solved < 3 && !asked && kind(q) === k) { asked = true; auth[k === 'email_login' ? 'email' : k] = Math.max(0, auth[k === 'email_login' ? 'email' : k] - 1); continue; }
+          return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
+        }
         if (why.length) { auth.why = why[0]; log(`it said: ${why.join('; ').slice(0, 200)}`); }
         if (k === 'signup' && !setting && why.some((c) => /already|exists|taken|in use/i.test(c))) { auth.exists = auth.mine = true; continue; }
         if (k === 'signup') auth.mine = usedAccount = true;
@@ -325,7 +331,8 @@ export async function submit(o) {
         continue;
       }
       if (++sent > 4) return end('unconfirmed', 'the form kept asking for more');
-      if (p.captcha && !(await pass(p))) { sent--; return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' }); }
+      if ((p.captcha || asked) && !(await pass(p))) { sent--; return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' }); }
+      asked = false;
       const since = Date.now() - 5000;
       await send(go, p);
       let q = await read(), h = await hear(), word = heard(h, host);
@@ -345,6 +352,11 @@ export async function submit(o) {
       if (q.captcha && !p.captcha && o.captcha && solved < 3) continue;
       if (q.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
       const why = [...complaints(before, q), ...(word.refused ? [word.refused] : []), ...(h.alive && !h.net.length ? stopped(q, filled) : [])];
+      if (why.length && /captcha|turnstile|are you (a )?(human|robot)/i.test(why.join(' '))) {
+        // It wants a CAPTCHA the page never showed: solve the one it holds, then send once more.
+        if (o.captcha && solved < 3 && !asked && kind(q) === 'product_form') { asked = true; sent--; continue; }
+        return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
+      }
       if (why.length) return end('needs_human', `the form refused it: ${why.join('; ')}`.slice(0, 280));
       // No words, but the site's own server took the request that carried the form, and the form is plainly done with:
       // the same form emptied again, or another page with nothing left to fill in. A next step is neither.

@@ -85,6 +85,9 @@ const server = createServer(async (q, s) => {
     case '/boxes': return send(page('Submit', `${FORM('<p>Platforms</p><label><input type=checkbox name=web> Web</label><label><input type=checkbox name=ios> iOS</label><label><input type=checkbox name=android> Android</label>')}<p id=m></p><script>document.forms[0].onsubmit=(e)=>{e.preventDefault();const f=document.forms[0];if(!f.web.checked&&!f.ios.checked&&!f.android.checked){m.textContent='Choose at least one platform.';return}fetch('/api/tools',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(()=>f.reset())}</script>`));
     // A small sum instead of a CAPTCHA, and a contact's name where the customer gave no person's.
     case '/sum': return post ? (f.q === '7' ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', `<p>Submission failed. There was a problem with your submission: answer the math equation.</p>${FORM()}`))) : send(page('Submit', FORM('<p><label>Contact Name * <input name=c required></label><p><label>Are you human? What is 3 + 4 * <input name=q required></label>')));
+    // A CAPTCHA the page does not show: it only says so once the form is sent without one.
+    case '/hidden-robot': { const F = FORM('<div data-sitekey="6Lpractice00000000000000000000000000000" style="display:none"><textarea name="g-recaptcha-response"></textarea></div><script src="/recaptcha/api.js"></script>'); return post ? (f['g-recaptcha-response'] === 'tok-123' ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', `<p>Please complete the captcha before submitting.</p>${F}`))) : send(page('Submit', F)); }
+    case '/recaptcha/api.js': return s.writeHead(200, { 'content-type': 'text/javascript' }).end('');
     // A newsletter box is not a way to sign in.
     case '/letter': return send(page('Tools weekly', '<p>The best new tools every week, read by thousands of makers around the whole world, free.</p><a href="/x-login">Sign in</a><form method=post><input type=email name=nl placeholder="you@example.com" required><button>Subscribe</button></form>'));
     default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
@@ -153,6 +156,8 @@ await expect('/letter', 'needs_human', (r) => r.outlook === 'no_form' && !got['/
 await expect('/steps', 'submitted', (r) => /Thanks/.test(r.confirmation) && got['/steps-2']?.t && got['/api/items']?.n === facts.name);
 await expect('/mute', 'needs_human', (r) => /did not go/.test(r.reason) && r.evidence?.kind === 'product_form');
 await expect('/boxes', 'submitted', (r) => /accepted the form/.test(r.confirmation) && got['/api/tools']?.web === 'on' && !got['/api/tools']?.ios);
+await expect('/hidden-robot', 'needs_human', (r) => r.outlook === 'captcha');
+await expect('/hidden-robot', 'submitted', (_r, f) => f['g-recaptcha-response'] === 'tok-123', false, async (c) => (c.site_key.startsWith('6Lpractice') ? 'tok-123' : null));
 await expect('/sum', 'submitted', (_r, f) => f.q === '7' && f.c === `${facts.name} Team`);
 // The model is only asked what code cannot settle, and only for a number.
 {

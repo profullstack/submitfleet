@@ -47,7 +47,7 @@ async function api(path, body) {
 }
 
 // Raised when the engine learns something new: what an older one could not finish is then tried once more.
-const ENGINE = 6;
+const ENGINE = 7;
 // One password per address and directory, worked out again each time: nothing to store, and the next product
 // of the same customer can sign in to the account the first one made.
 const passwordFor = (mailbox, host) => `${createHmac('sha256', process.env.SF_ACCOUNT_SECRET || KEY).update(`${mailbox}|${host}`).digest('base64url').slice(0, 16)}a7!Z`;
