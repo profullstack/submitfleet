@@ -1,0 +1,463 @@
+{
+ "note": "Pages that list many directories and launch sites. Facts only: the discovery daemon reads each for the sites it links to, then reads those sites itself. Collected 2026-12-29.",
+ "lists": [
+  {
+   "url": "https://raw.githubusercontent.com/ppop123/ai-tools-radar/main/data/library.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/sasuke007/submit-to-directories/main/skills/submit-to-directories/references/catalog.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/imsankz/backlinkflow/main/data/directories.yaml"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/volodstaimi/Startup-Launch-List/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/mmmmingos/where-to-submit-your-startup/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/diogocapela/where-to-launch-your-startup/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/maxlibin/free-directory-submissions/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/stevenaustin/awesome-startup-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/kuldeep088-hub/scotle-backlink-automation/main/output/business_listing_sites.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/mezmer90/saas-directories/main/saas-directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/xioanchin/awesome-launch-platforms/main/lists/startup-directories.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/man0l/ai-directories/main/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/flaqai/backlink_skills/main/Free-backlink-list.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/prajwal89/awesome-directories-list/main/data/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/BoxiBoxi/backlink-launchpad/main/catalog/sites.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/itsryanarmani/skills/main/website-directory-submission/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/haizhuyan/autolink/master/data/seed/sites.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/planting-moon/planting-moon-services/main/public/data/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/oiov/backlink-submission-kit/main/data/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/wavegrain/awesome-launch-directories/main/data/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/lourdespaul/awesome-ai-tools-directory/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/caravelloangelina/awesome-startup-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/rayhankhilji/launchkit/main/data/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/alexdolbun/um-atl-launch-tracker/main/data/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Securiteru/openlaunch/main/platforms/platforms.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/kevingabeci/launch-directories/main/data/launch-directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Linuxmaster14/where-to-launch/main/places.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/awesome-directories/awesome-directories/main/supabase/seeds/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/useoma/openmarketing.agency/main/oma-agent/hermes_cli/oma_campaigns/schemas/directory-catalog.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/beanu/submit-agent/main/sites.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/HansP95/ai-directories-dataset/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/sharan01x/reddtools/main/data/submission_sites.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Powercoder1989/business-directories-list-Free/main/README.md",
+   "bare": true
+  },
+  {
+   "url": "https://raw.githubusercontent.com/lreverchuk/aidirectori.es/main/aidirectori.es.csv",
+   "bare": true
+  },
+  {
+   "url": "https://raw.githubusercontent.com/sergiuchiriac/ai-directories/main/db/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/theshubh77/awesome-saas-directories/master/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/meetqy/awesome-product-launch-platforms/main/src/links/data.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/s87343472/backlink-pilot/main/targets.yaml"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/sherotree/free-backlink-sources/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/georgelinde887-sudo/directory-submission-sites/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/lucasrafaldini/mostre-sua-empresa/main/data.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/SrikanthSur/awesome-indie-launch/main/docs/platforms/sites.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/09-general-directories.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/tomrzv/AI-Directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/xioanchin/awesome-launch-platforms/main/lists/ai-directories.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/s045pd/Backlink/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/avinash201199/Awesome-Startup-Launch/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/submit-directories/awesome-startup-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/iAmCorey/awesome-ai-directory/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/truvery/ai-tool-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/01-startup-directories.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/gully-labs/website/main/team/data/listing-sites.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/submitaitools/Free-AI-Directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/EinGuterWaran/awesome-free-seo-backlinks/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/best-of-ai/ai-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/rushout09/directory-submission-sites/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/0xvibly/awesome-launch-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Praneetbrar/earlyhunt/main/src/data/launch-directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/nyyhao/saascity-launch-kit/main/data/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ozgrozer/top-ai-directories/main/readme.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Mimimiraclez/DRsubmission/main/targets.yaml"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/04-launch-websites.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/trekhleb/promote-your-next-startup/master/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/capylaunch/product-hunt-alternatives/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/getopenpost/openpost/main/docs/launch-kit/listings.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/happydrew/randompokemongenerator/main/docs/nav-sites-tracker.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/wilgott/backlink-agent/main/data/tinylaunch-catalog.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Fanshifu666/launch-sources/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ngfw/Awesome-Launch-Platforms/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/alp82/goodwatch-monorepo/main/docs/research/discovery-search/backlinks-round-2/01a-directories-graded.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/productlaunchify/product-launch-platforms/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/nilandev/startup-directories/master/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/07-ai-creators-directory.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/mlaass/directory-submission-rules/main/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/SopKit/sopkit.github.io/main/src/constants/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Studio1HQ/website/main/data/launch-directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/groniz-artifacts/product-hunt-alternatives/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/suhailroushan13/awesome-launch-platforms/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/wilgott/backlink-agent/main/data/qualified-sites.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/gpiechnik2/spacehunt/master/data/pages.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/yan-labs/yan-skills/main/backlink/data/paid-platforms.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/rawatbd/awesome-ai-saas-directories/main/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/BossChow/ultimate-submit-list/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/paulboguta/awesome-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/05-backlinks.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/startup-roll-call/saas-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/06-startup-launch-ways.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/natemacs/launch-website-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/itsryanarmani/scripts/main/scripts/directory-submission/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/fmerian/awesome-developer-first-channels/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/xioanchin/awesome-launch-platforms/main/lists/niche-platforms.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Wotaso/seodrafts-agent-skills/main/plugins/backlink-scout/catalog/source-catalog.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/fengyiqicoder/IndieLauncher/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/mmccaff/PlacesToPostYourStartup/master/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/totalinfohub/free-directory-submission-list/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/apsquared/directory-submit-agent/main/HOW_TO.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/alp82/goodwatch-monorepo/main/docs/research/discovery-search/backlinks-round-2/01b-niche-directories-graded.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ammohitchaprana/Awesome-SaaS-Directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/paulboguta/awesome-backlink-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Backgetters/nexus-core/main/skills/listing-swarm/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ViggoZ/Startup-Launch-Directory/main/md/03-new-startup-directories.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/nauticalsoft/launchpad-agent/main/launchpad/sites.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/writingmate/aidictation/main/marketing/promotion/directory-submissions.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Sathish27/Product-launch-Sites/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/paulboguta/awesome-dofollow-backlink-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/voyageinai/100-Free-Platforms-to-Promote-Your-Project/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/paulboguta/awesome-saas-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/Praneetbrar/startup-launch-platforms/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/tipsai/product-seo/main/skills/product-seo/assets/directories.csv"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/tom-otto-engineer/awesome-startup-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/mahseema/awesome-saas-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/soGeneri/awesome-launch/main/FounderTools.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/best-directories/directory-submission-sites/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/OnlyTraction/awesome-startup-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/andrewmpierce/saas-directory-list/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/sherotree/free-backlink-sources/main/packages/featured-badge-list/src/catalog.ts"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/abel-yelin/footer-badges-hub/main/data/badge-providers.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/ToolSeekr/assets/main/badge-wall/directories.json"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/DirectorySurf/awesome-producthunt-alternatives/main/readme.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/DirectorySurf/awesome-launch-platforms/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/paulboguta/awesome-dev-tool-directories/main/README.md"
+  },
+  {
+   "url": "https://raw.githubusercontent.com/tuanone123/awesome-mcp-registries/main/README.md"
+  },
+  {
+   "url": "https://gist.githubusercontent.com/eonist/ed69ee70e9784bc310d643176e194ddc/raw"
+  },
+  {
+   "url": "https://traffictail.com/directory-submission-sites/",
+   "bare": true
+  },
+  {
+   "url": "https://docs.google.com/spreadsheets/d/19Ou5cE1JevcD67PiMOtx8qnSPm0teODYjvZZduZLozc/export?format=csv"
+  },
+  {
+   "url": "https://placestolaunch.com/"
+  },
+  {
+   "url": "https://submitmap.com/"
+  },
+  {
+   "url": "https://thestacc.com/blog/saas-directories-list/"
+  },
+  {
+   "url": "https://startupsubmit.app/",
+   "bare": true
+  },
+  {
+   "url": "https://theguidex.com/directory-submission-sites/",
+   "bare": true
+  },
+  {
+   "url": "https://www.w3era.com/blog/seo/free-business-listing-sites-india/",
+   "bare": true
+  },
+  {
+   "url": "https://geekflare.com/directories-to-submit-your-ai-app-on"
+  },
+  {
+   "url": "https://codersera.com/tools/directory-submission-list"
+  },
+  {
+   "url": "https://mylaunchstash.com/"
+  },
+  {
+   "url": "https://notifier.so/the-best-directory-sites-to-submit-your-startup-to/"
+  },
+  {
+   "url": "https://feedough.com/startup-resources/ai-directories-websites-to-list-ai-tools"
+  },
+  {
+   "url": "https://smartupworld.com/free-dofollow-directory-submission-sites/",
+   "bare": true
+  },
+  {
+   "url": "https://bloggerspassion.com/free-local-business-listing-sites/"
+  },
+  {
+   "url": "https://witscode.com/resources/saas-launch-playbook/saas-directories"
+  },
+  {
+   "url": "https://www.position.digital/blog/saas-directories/"
+  },
+  {
+   "url": "https://saascity.io/best-saas-directories"
+  },
+  {
+   "url": "https://www.thevccorner.com/p/free-places-to-launch-your-startup-2026"
+  },
+  {
+   "url": "https://rnwy.com/blog/where-to-list-ai-agent"
+  },
+  {
+   "url": "https://shanebarker.com/blog/startup-directories-submission-sites/"
+  },
+  {
+   "url": "https://directories.best/"
+  },
+  {
+   "url": "https://ideaproof.io/launch-directories/free"
+  },
+  {
+   "url": "https://www.brightlocal.com/resources/the-ultimate-free-business-directory-list/"
+  },
+  {
+   "url": "https://www.brightlocal.com/resources/top-citation-sites/general/top-50/"
+  },
+  {
+   "url": "https://saascity.io/blog/best-directories-developer-tools-2026"
+  },
+  {
+   "url": "https://www.apideck.com/blog/mcp-server-directories"
+  }
+ ],
+ "queries": []
+}

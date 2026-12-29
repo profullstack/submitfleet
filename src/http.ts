@@ -130,6 +130,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   if (crawlGate) app.use('*', x402Gateway(crawlGate));
 
   app.get('/healthz', (c) => c.json({ ok: true }));
+  // The house updater's status page (npx @profullstack/scraper-daemon status <site>): queue sizes and run times only.
+  app.get('/api/v1/daemon', async (c) => c.json(await fleet.discoveryStatus(), 200, { 'cache-control': 'no-store' }));
   app.get('/readyz', async (c) => {
     const checks = await fleet.doctor();
     const ready = checks.find((x) => x.check === 'database')?.ok === true;
@@ -216,6 +218,13 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     if (to) await (opts.mailer ?? (async () => {}))(directoryMail(to, b));
     return c.json({ forwarded: Boolean(to) });
   });
+  // Bulk leads for discovery: host names from a domain ranking or a search export. Names that do not read like
+  // a directory are dropped unless `any` is set (a list someone already vetted).
+  worker.post('/discovery/hosts', async (c) => {
+    const b = await body(c, z.object({ hosts: z.array(z.string().max(300)).min(1).max(20_000), source: z.enum(['domains', 'seed', 'search']).default('domains'), any: z.boolean().optional(), via: z.string().max(200).optional() }));
+    return c.json(await fleet.discovery.importHosts(b.hosts, b.source, { any: b.any, via: b.via }));
+  });
+  worker.get('/discovery', async (c) => c.json(await fleet.discoveryStatus()));
   app.route('/worker/v1', worker);
 
   const api = new Hono<Env>();
@@ -324,7 +333,10 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   api.get('/catalog', async (c) => {
     const list = (k: string) => (c.req.query(k) ? c.req.query(k)!.split(',').filter(Boolean) : undefined);
     if (c.req.query('product')) return c.json(await fleet.catalogForProduct(A(c), c.req.query('product')!, { channels: list('channel'), pricing: list('pricing'), query: c.req.query('q') }));
-    return c.json(await fleet.catalogSearch(c.req.query('q'), page(c).limit, page(c).offset, { channels: list('channel'), pricing: list('pricing') }));
+    const auto = c.req.query('auto');
+    return c.json(await fleet.catalogSearch(c.req.query('q'), page(c).limit, page(c).offset, {
+      channels: list('channel'), pricing: list('pricing'), auto: auto === 'works' || auto === 'likely' ? auto : undefined, badge: c.req.query('badge') === '1', discovered: c.req.query('new') === '1',
+    }));
   });
   api.get('/catalog/:slug', async (c) => c.json(await fleet.catalogGet(c.req.param('slug'))));
   api.post('/catalog/import', async (c) => {

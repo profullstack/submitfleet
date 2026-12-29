@@ -1,0 +1,228 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { analyzeHome, analyzeSubmit, bareHosts, DIRECTORY_NAME, ignoredHost, isBadgeLink, pageLinks, siteName, textUrls, verdict, visibleText } from '../src/discover-analyze.js';
+import { probeSite, type PageFetcher } from '../src/discover-probe.js';
+import { all, one, run } from '../src/db.js';
+import { buildApp } from '../src/http.js';
+import { harness, type Harness } from './helpers.js';
+
+process.env.PROFULLSTACK_FOOTER_OFFLINE ??= '1';
+
+const listing = (n: number) => Array.from({ length: n }, (_, i) => `<a href="/tool/thing-${i}"><h3>Thing ${i}</h3><p>Launch your startup faster with Thing ${i}</p></a>`).join('');
+const HOME = `<html><head><title>ToolPile | A curated directory of AI tools</title><meta name="description" content="Discover and browse the best AI tools. Submit your tool for free."><meta property="og:site_name" content="ToolPile"></head>
+<body><nav><a href="/">Home</a><a href="/categories">Categories</a><a href="/submit">Submit your tool</a><a href="/blog/how-to-submit-your-startup">How to submit your startup to 100 directories, a long guide</a></nav>
+${listing(12)}
+<footer><a href="https://otherdir.example/p/toolpile"><img src="https://otherdir.example/badge.svg" alt="Featured on OtherDir"></a>
+<a href="https://aitoolsindex.example/">AI Tools Index</a><a href="https://acmewidgets.example/?ref=toolpile">Acme</a><a href="https://twitter.com/toolpile">Twitter</a></footer></body></html>`;
+const FORM = `<html><body><h1>Submit your tool</h1><p>Free listings are reviewed in 7 days. Skip the queue for $29.</p>
+<form method="post"><input name="name" placeholder="Tool name"><input type="url" name="website" placeholder="https://"><input type="email" name="email"><textarea name="description"></textarea><button>Submit</button></form></body></html>`;
+
+const site = (pages: Record<string, string | number>): PageFetcher & { asked: string[] } => {
+  const asked: string[] = [];
+  return {
+    asked,
+    text: async (url: string) => {
+      asked.push(url);
+      const p = pages[url] ?? pages[url.replace(/\/$/, '')];
+      if (p === undefined) throw Object.assign(new Error(`404 from ${url}`), { code: 'status', status: 404 });
+      if (typeof p === 'number') throw Object.assign(new Error(`${p} from ${url}`), { code: p === 0 ? 'robots' : 'status', status: p });
+      return { url, status: 200, text: p };
+    },
+  };
+};
+
+describe('reading a site', () => {
+  it('finds the submit link by its short call to action, not a listing or an article that uses the same words', () => {
+    const home = analyzeHome(HOME, 'https://toolpile.example/');
+    expect(home.submit[0]).toBe('https://toolpile.example/submit');
+    expect(home.submit).not.toContain('https://toolpile.example/blog/how-to-submit-your-startup');
+    expect(home.score).toBeGreaterThanOrEqual(6);
+    expect(siteName(home, 'toolpile.example')).toBe('ToolPile');
+  });
+  it('calls a plain listing form likely, and says free with paid upgrades', () => {
+    const home = analyzeHome(HOME, 'https://toolpile.example/');
+    const v = verdict(home, 'https://toolpile.example/submit', analyzeSubmit(FORM, 'https://toolpile.example/submit'));
+    expect(v).toMatchObject({ directory: true, hint: 'likely', why: 'form', fee: 'source_labeled_free' });
+    expect(v.fee_note).toMatch(/paid upgrades from \$29/);
+  });
+  it('calls a CAPTCHA, a Google-only sign-in and a paid-only form unlikely', () => {
+    const home = analyzeHome(HOME, 'https://toolpile.example/');
+    const v = (html: string, url = 'https://toolpile.example/submit') => verdict(home, 'https://toolpile.example/submit', analyzeSubmit(html, url, 'https://toolpile.example/submit'));
+    expect(v(FORM.replace('<button>', '<div class="cf-turnstile" data-sitekey="x"></div><button>'))).toMatchObject({ hint: 'unlikely', why: 'captcha' });
+    expect(v('<html><body><h1>Sign in to submit</h1><a href="/auth/google">Continue with Google</a><a href="/auth/github">Continue with GitHub</a></body></html>', 'https://toolpile.example/login')).toMatchObject({ hint: 'unlikely', why: 'sso' });
+    expect(v('<html><body><h1>Submit</h1><p>One-time listing fee: $49.</p><form><input name="url" type="url"><input name="name"></form><script src="https://js.stripe.com/v3"></script></body></html>')).toMatchObject({ hint: 'unlikely', why: 'paid', fee: 'paid' });
+  });
+  it('does not call a form likely when a sign-in button sits beside it or it is one field of several steps', () => {
+    const home = analyzeHome(HOME, 'https://toolpile.example/');
+    const v = (html: string) => verdict(home, 'https://toolpile.example/submit', analyzeSubmit(html, 'https://toolpile.example/submit'));
+    expect(v(FORM.replace('<h1>', '<a href="/auth/google">Sign in with Google</a><h1>'))).toMatchObject({ hint: 'maybe', why: 'sign_in_first' });
+    expect(v('<html><body><form><input type="url" name="url" placeholder="https://yoursite.com"><button>Next</button></form></body></html>')).toMatchObject({ hint: 'maybe', why: 'first_step' });
+  });
+  it('notices a free listing that depends on a badge', () => {
+    const s = analyzeSubmit(FORM.replace('Free listings are reviewed in 7 days.', 'Free listings require our badge on your homepage. We verify the badge before approval.'), 'https://toolpile.example/submit');
+    expect(s.badge).toBe('required');
+    expect(verdict(analyzeHome(HOME, 'https://toolpile.example/'), 'https://toolpile.example/submit', s).fee_note).toMatch(/badge/);
+    expect(analyzeSubmit(FORM, 'https://toolpile.example/submit').badge).toBeNull();
+  });
+  it('tells a badge link, a directory-named host and a platform apart', () => {
+    const home = analyzeHome(HOME, 'https://toolpile.example/');
+    const by = Object.fromEntries(home.outbound.map((l) => [l.host, l]));
+    expect(isBadgeLink(by['otherdir.example']!)).toBe(true);
+    expect(isBadgeLink(by['acmewidgets.example']!)).toBe(false);
+    expect(ignoredHost('twitter.com')).toBe(true);
+    expect(ignoredHost('docs.google.com')).toBe(true);
+    expect(ignoredHost('aitoolsindex.example')).toBe(false);
+  });
+  it('is not a directory without a way to submit, or when the submit link is for something else', () => {
+    const blog = '<html><head><title>My blog</title></head><body><a href="/about">About</a><a href="/contact">Submit a request</a><a href="/jobs/new">Post a job</a></body></html>';
+    const home = analyzeHome(blog, 'https://blog.example/');
+    expect(home.submit).toEqual([]);
+    expect(verdict(home, null, null).directory).toBe(false);
+  });
+  it('reads a page of unclosed anchors and scripts in bounded time', () => {
+    const bad = `<script>${'x'.repeat(50_000)}` + '<a href="/x">'.repeat(60_000);
+    const t = Date.now();
+    expect(pageLinks(bad, 'https://bad.example/').length).toBeLessThanOrEqual(4000);
+    visibleText(bad);
+    analyzeHome(bad, 'https://bad.example/');
+    expect(Date.now() - t).toBeLessThan(3000);
+  });
+  it('pulls addresses out of a README', () => {
+    expect(textUrls('- [Dir](https://dir.example/submit), and https://other.example. Also <https://third.example/a?b=1>')).toEqual(['https://dir.example/submit', 'https://other.example', 'https://third.example/a?b=1']);
+  });
+  it('reads site names printed as plain text, for lists that do not link them', () => {
+    expect(bareHosts('1. toolpile.com | DA 40\n2. www.saas-hub.io, free\nsee README.md and v1.2.3 and foo.example')).toEqual(['toolpile.com', 'saas-hub.io']);
+  });
+  it('keeps a bulk host name only when the name itself says directory', () => {
+    const keep = (h: string) => DIRECTORY_NAME.test(h);
+    expect(['aitoolhunt', 'saashub', 'startupbase', 'launchingnext', 'webdirectory', 'indiehackers', 'toolify'].filter((h) => !keep(h))).toEqual([]);
+    expect(['bankofamerica', 'nytimes', 'weather', 'shoes4u', 'mariospizza'].filter(keep)).toEqual([]);
+  });
+  it('ships a seed file of list pages the daemon can load', async () => {
+    const { loadSeeds } = await import('../src/discovery-daemon.js');
+    const seeds = loadSeeds();
+    expect(seeds.lists.length).toBeGreaterThan(100);
+    for (const l of seeds.lists) expect(() => new URL(l.url)).not.toThrow();
+    expect(new Set(seeds.lists.map((l) => l.url)).size).toBe(seeds.lists.length);
+  });
+  it('probes home then submit, and takes a listing form on the home page itself', async () => {
+    const f = site({ 'https://toolpile.example/': HOME, 'https://toolpile.example/submit': FORM });
+    const p = await probeSite(f, 'https://toolpile.example/');
+    expect(p).toMatchObject({ outcome: 'directory', host: 'toolpile.example' });
+    expect(f.asked).toEqual(['https://toolpile.example/', 'https://toolpile.example/submit']);
+    const onHome = HOME.replace('<a href="/submit">Submit your tool</a>', '').replace('<footer>', '<form><input name="title"><input name="url" type="url"><textarea name="about"></textarea></form><footer>');
+    expect(await probeSite(site({ 'https://toolpile.example/': onHome }), 'https://toolpile.example/')).toMatchObject({ outcome: 'directory', verdict: { submission_url: 'https://toolpile.example/', hint: 'likely' } });
+    expect(await probeSite(site({ 'https://x.example/': 403 }), 'https://x.example/')).toMatchObject({ outcome: 'blocked' });
+    expect(await probeSite(site({ 'https://x.example/': 0 }), 'https://x.example/')).toMatchObject({ outcome: 'robots' });
+    expect(await probeSite(site({}), 'https://gone.example/')).toMatchObject({ outcome: 'dead' });
+  });
+});
+
+describe('the discovery queue', () => {
+  let h: Harness;
+  afterEach(() => h?.cleanup());
+
+  it('adds a directory it read to the catalog with a guess, and queues what the page points at', async () => {
+    h = await harness();
+    const d = h.fleet.discovery;
+    expect(await d.add([{ host: 'www.toolpile.example', source: 'seed' }, { host: 'toolpile.example', source: 'link' }, { host: 'twitter.com', source: 'seed' }])).toBe(1);
+    const [row] = await d.claim(10);
+    expect(row).toMatchObject({ host: 'toolpile.example', role: 'candidate' });
+    expect(await d.claim(10)).toEqual([]);
+    const r = await d.read(site({ 'https://toolpile.example/': HOME, 'https://toolpile.example/submit': FORM }), row!);
+    expect(r).toMatchObject({ state: 'directory', promoted: true });
+    const dest = await h.fleet.catalogGet('toolpile-example');
+    expect(dest).toMatchObject({ name: 'ToolPile', channel: 'directory', fee_status: 'source_labeled_free', auto_hint: 'likely', submission_url: 'https://toolpile.example/submit', adapter_id: null, automation_permission: 'unknown' });
+    expect(dest.categories).toContain('ai');
+    expect(dest.source).toBe('discovery:seed');
+    expect(dest.qualification.stages.release_qualifying).toBe(false);
+    const queued = await all<{ host: string; role: string; source: string }>(h.fleet.db, "SELECT host, role, source FROM discovery_hosts WHERE state = 'new' ORDER BY score DESC");
+    expect(queued).toEqual([
+      { host: 'otherdir.example', role: 'candidate', source: 'badge' },
+      { host: 'aitoolsindex.example', role: 'candidate', source: 'link' },
+      { host: 'acmewidgets.example', role: 'product', source: 'product' },
+    ]);
+    // Reading it again changes nothing: the catalog already has it.
+    expect(await d.add([{ host: 'toolpile.example', source: 'badge' }])).toBe(0);
+    expect((await h.fleet.catalogStats()).discovered).toBe(1);
+  });
+
+  it('reads a listed product only for the badges on its page', async () => {
+    h = await harness();
+    const d = h.fleet.discovery;
+    await d.add([{ host: 'acmewidgets.example', role: 'product', source: 'product' }]);
+    const [row] = await d.claim(1);
+    const page = '<html><body><a href="https://launchpile.example/p/acme"><img src="https://launchpile.example/badges/featured.svg" alt="Featured on LaunchPile"></a><a href="https://partner.example/">Partner</a></body></html>';
+    const f = site({ 'https://acmewidgets.example/': page });
+    expect(await d.read(f, row!)).toMatchObject({ state: 'harvested', leads: 1, promoted: false });
+    expect(f.asked).toEqual(['https://acmewidgets.example/']);
+    expect(await one(h.fleet.db, "SELECT source FROM discovery_hosts WHERE host = 'launchpile.example'")).toEqual({ source: 'badge' });
+    expect(await one(h.fleet.db, "SELECT 1 AS x FROM discovery_hosts WHERE host = 'partner.example'")).toBeNull();
+  });
+
+  it('only writes the guess on a destination the catalog already had', async () => {
+    h = await harness();
+    await h.fleet.catalogUpsert(h.owner, { slug: 'toolpile', name: 'Tool Pile (reviewed)', canonical_domain: 'toolpile.example', kind: 'directory', fee_status: 'paid', website_url: 'https://toolpile.example/', submission_url: 'https://toolpile.example/submit' });
+    const d = h.fleet.discovery;
+    expect(await d.syncCatalog()).toBe(1);
+    const [row] = await d.claim(1);
+    expect(row).toMatchObject({ role: 'catalog' });
+    await d.read(site({ 'https://toolpile.example/': HOME, 'https://toolpile.example/submit': FORM }), row!);
+    expect(await h.fleet.catalogGet('toolpile')).toMatchObject({ name: 'Tool Pile (reviewed)', fee_status: 'paid', auto_hint: 'likely', discovered_at: null });
+    expect((await all(h.fleet.db, 'SELECT id FROM destinations')).length).toBe(1);
+  });
+
+  it('takes bulk host names through the worker key only, keeping the ones that read like a directory', async () => {
+    h = await harness(undefined, { auto: { runnerKey: 'k', perPeriod: 3 } });
+    const app = buildApp(h.fleet, { publicOrigin: 'http://localhost', crawlGate: null });
+    const post = (key: string, body: unknown) => app.request('/worker/v1/discovery/hosts', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    expect((await post('wrong', { hosts: ['aitools.example'] })).status).toBe(401);
+    const r = await post('k', { hosts: ['https://www.aitools.example/x', 'saasdirectory.example', 'bank.example', 'not a host', 'github.com'] });
+    expect(await r.json()).toEqual({ added: 2, skipped: 3 });
+    const status = (await (await app.request('/api/v1/daemon')).json()) as { on: boolean; queue: { waiting: number } };
+    expect(status).toMatchObject({ on: false, queue: { waiting: 2 } });
+  });
+});
+
+describe('our own workspaces', () => {
+  let h: Harness;
+  afterEach(() => h?.cleanup());
+
+  it('scouts a new directory with one product, then fans out to every product once the form is known to work', async () => {
+    h = await harness(undefined, { auto: { runnerKey: 'k', perPeriod: 3 }, billing: { apiKey: 'k', webhookSecret: 's', priceUsd: 19, days: 30, freeSubmissions: 2, admins: ['u_house'] } });
+    const db = h.fleet.db;
+    const now = new Date().toISOString();
+    for (const [ws, user] of [['house', 'u_house'], ['cust', 'u_cust']] as const) {
+      await run(db, 'INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)', ws, ws, now);
+      await run(db, 'INSERT INTO users (id, email, created_at, updated_at, pro_until) VALUES (?, ?, ?, ?, ?)', user, `${user}@x.test`, now, now, new Date(Date.now() + 9e8).toISOString());
+      await run(db, "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'owner', ?)", user, ws, now);
+      const a = { workspaceId: ws, role: 'owner' as const, id: `user:${user}` };
+      for (const n of ['one', 'two', 'three']) {
+        const p = (await h.fleet.productCreate(a, { url: `https://${n}-${ws}.test/`, name: `${n} ${ws}`, tagline: 'Does things', description: 'It does things well.', categories: ['saas'] } as never)) as { id: string };
+        await h.fleet.productApproveFacts(a, p.id);
+      }
+      await h.fleet.auto.set(a, true, true);
+    }
+    const d = h.fleet.discovery;
+    await d.add([{ host: 'toolpile.example', source: 'seed' }]);
+    await d.read(site({ 'https://toolpile.example/': HOME.replace('AI tools', 'tools').replace('best AI tools', 'best tools'), 'https://toolpile.example/submit': FORM }), (await d.claim(1))[0]!);
+
+    expect(await h.fleet.houseTopUp()).toMatchObject({ workspaces: 1, scouted: 1, fanned: 0 });
+    const scout = await all<{ workspace_id: string; state: string }>(db, 'SELECT workspace_id, state FROM intents');
+    expect(scout).toEqual([{ workspace_id: 'house', state: 'needs_human' }]);
+    // Nothing more until the runner has been there.
+    expect(await h.fleet.houseTopUp()).toMatchObject({ scouted: 0, fanned: 0, campaigns: 0 });
+
+    const app = buildApp(h.fleet, { publicOrigin: 'http://localhost', crawlGate: null });
+    const worker = async (path: string, body: unknown) => (await (await app.request(`/worker/v1${path}`, { method: 'POST', headers: { authorization: 'Bearer k', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()) as any;
+    const job = (await worker('/claim', { worker: 'w', engine: 5 })).job;
+    expect(job.workspace_id).toBe('house');
+    await worker(`/runs/${job.run_id}/finish`, { status: 'submitted', confirmation: 'Thanks! Your tool was submitted for review.', outlook: 'works' });
+
+    expect(await h.fleet.houseTopUp()).toMatchObject({ fanned: 2 });
+    expect((await all(db, "SELECT 1 FROM intents WHERE workspace_id = 'house'")).length).toBe(3);
+    expect((await all(db, "SELECT 1 FROM intents WHERE workspace_id = 'cust'")).length).toBe(0);
+    expect(await h.fleet.houseTopUp()).toMatchObject({ scouted: 0, fanned: 0, campaigns: 0 });
+    expect(await h.fleet.catalogStats()).toMatchObject({ automated: 1, discovered: 1 });
+    expect((await h.fleet.catalogSearch(undefined, 10, 0, { auto: 'works' })).map((x) => x.slug)).toEqual(['toolpile-example']);
+  });
+});

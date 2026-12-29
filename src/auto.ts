@@ -39,6 +39,8 @@ const SQL_REOPEN = "'captcha', 'sso', 'no_form', 'blocked'";
  * site's own answer, and a directory that already has the product says so, which is a confirmation.
  */
 const SECOND_LOOK = 5;
+/** One claim in this many is spent on a directory nobody has tried yet. */
+const EXPLORE_EVERY = 4;
 /**
  * A run a newer engine may take the place of: one that stopped or broke before anything was sent, and, once, an
  * older engine's form that was never confirmed. `r` is the run, the two parameters are the asking engine.
@@ -150,6 +152,7 @@ export class Auto {
 
   /** The newest engine a worker has asked with: what the overview calls "still to be tried" depends on it. */
   private engine = 1;
+  private claims = 0;
   private async newest(): Promise<number> {
     const ran = Number((await one<{ e: number }>(this.db, 'SELECT MAX(engine) AS e FROM auto_runs'))?.e ?? 1);
     return Math.max(this.engine, ran);
@@ -159,6 +162,7 @@ export class Auto {
   async claim(worker: string, engine = 1): Promise<{ run_id: string; intent_id: string; workspace_id: string; mailbox: string; recipe: unknown; account: { email: string; username: string | null } | null } | null> {
     const now = nowIso(this.now);
     this.engine = Math.max(this.engine, engine);
+    const explore = this.claims++ % EXPLORE_EVERY === EXPLORE_EVERY - 1;
     // A worker that died leaves its run open. It may have sent the form, so it is never tried again.
     await run(this.db, "UPDATE auto_runs SET status = 'unconfirmed', reason = 'the browser session ended early', finished_at = ?, view_url = NULL WHERE status = 'running' AND lease_expires_at < ?", now, now);
     const waiting = await all<{ workspace_id: string; mailbox: string; running: number }>(
@@ -185,8 +189,12 @@ export class Auto {
            -- Two browsers on one directory would both make the customer's account there.
            AND NOT EXISTS (SELECT 1 FROM auto_runs x WHERE x.workspace_id = i.workspace_id AND x.destination_id = i.destination_id AND x.status = 'running')
            AND (m.outlook IS NULL OR m.outlook_at < ? OR m.outlook NOT IN (${SQL_BAD}) OR (m.engine < ? AND m.outlook IN (${SQL_REOPEN})))
-         ORDER BY (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 60`,
-        w.workspace_id, engine, engine, this.ago(OUTLOOK_DAYS), engine,
+         -- Known to work first. Every ${EXPLORE_EVERY}th claim goes to a directory nobody has tried whose HTML says the form
+         -- can be filed: without that, new directories wait behind everything that already works.
+         ORDER BY CASE WHEN ? THEN (m.outlook IS NULL AND d.auto_hint = 'likely') ELSE (m.outlook = 'works') END DESC,
+           (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (m.outlook IS NULL AND d.auto_hint = 'likely') DESC, (d.auto_hint = 'unlikely'),
+           (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 60`,
+        w.workspace_id, engine, engine, this.ago(OUTLOOK_DAYS), engine, explore ? 1 : 0,
       );
       for (const i of rows) {
         const url = https(i.submission_url);

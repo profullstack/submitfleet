@@ -563,4 +563,46 @@ UPDATE intents SET state = 'needs_human', reason_code = 'auto_unconfirmed', rece
 UPDATE auto_runs SET status = 'unconfirmed', reason = 'the site did not clearly confirm it', confirmation = NULL
   WHERE status = 'submitted' AND engine = 5 AND confirmation LIKE 'The site accepted the form (its server answered%'`,
   },
+  {
+    // Discovery: a queue of hosts read for whether they take listings (src/discovery.ts), and on each
+    // destination a guess, from its own HTML, at whether its form can be filed automatically.
+    version: 16,
+    sql: `CREATE TABLE discovery_hosts (
+  host TEXT PRIMARY KEY,
+  role TEXT NOT NULL DEFAULT 'candidate',
+  url TEXT,
+  source TEXT NOT NULL,
+  via TEXT,
+  score INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'new',
+  verdict_json TEXT,
+  destination_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at TEXT,
+  found_at TEXT NOT NULL,
+  checked_at TEXT
+);
+
+CREATE INDEX discovery_hosts_due ON discovery_hosts (state, score DESC, found_at);
+
+CREATE INDEX discovery_hosts_checked ON discovery_hosts (checked_at);
+
+ALTER TABLE destinations ADD COLUMN auto_hint TEXT;
+
+ALTER TABLE destinations ADD COLUMN auto_hint_why TEXT;
+
+ALTER TABLE destinations ADD COLUMN badge_program TEXT;
+
+ALTER TABLE destinations ADD COLUMN discovered_at TEXT;
+
+CREATE INDEX destinations_domain ON destinations (canonical_domain);
+
+CREATE INDEX destinations_group ON destinations (listing_group);
+
+CREATE INDEX destinations_discovered ON destinations (discovered_at);
+
+CREATE INDEX intents_destination ON intents (destination_id, workspace_id);
+
+CREATE INDEX campaign_targets_destination ON campaign_targets (destination_id)`,
+  },
 ];

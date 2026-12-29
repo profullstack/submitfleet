@@ -22,6 +22,16 @@ Live at https://submitfleet.pwa.pit.world.
   product facts, links the submit page and tracks submitted, live (with the listing URL), rejected or skipped.
   Destinations are ranked by fit, and niche or platform-only directories that do not match your product are
   left unchecked.
+- **Discovery:** the catalog grows by itself. A daemon (`src/discovery-daemon.ts`, on
+  [@profullstack/scraper-daemon](https://github.com/profullstack/scraper-daemon)) reads list pages
+  (`catalog/discovery-seeds.json`), the links directories make to each other, and the "Featured on" badges on
+  the pages of products a directory lists; `runners/discovery/domains.mjs` feeds it domain rankings in bulk.
+  Each candidate costs two page reads (home page, submit page). What reads as a directory is added with a
+  guess at whether its form can be filed automatically (`auto_hint`: no CAPTCHA, no Google-only sign-in, a
+  listing form) and whether a free listing depends on a badge (`badge_program`). Measured on 660 directories
+  the runner had already tried: a blind pick works 9% of the time, a `likely` one about half. The automatic
+  runner tries `likely` ones first; its own result, not the guess, is what the catalog calls automatic.
+  Status: `GET /api/v1/daemon`.
 - **Automatic submissions:** only where a destination's API permits it and an adapter has been proven
   against it. Today that is **0 of 1008** (`submitfleet coverage report`); the TinyLaunch adapter is
   contract-tested but has not made a live submission yet.
@@ -92,6 +102,10 @@ command. Exit codes: 0 ok, 1 error, 2 usage, 3 gate not met, 4 jobs waiting for 
 | `SUBMITFLEET_ASSETS_DIR` | `$SUBMITFLEET_HOME/assets` |
 | `PORT`, `HOST` | `8787`, `127.0.0.1` |
 | `SUBMITFLEET_ALLOWED_ORIGINS` | none (same-origin only) |
+| `SUBMITFLEET_DISCOVERY` | off. `on` runs the discovery daemon inside `serve` |
+| `REDIS_URL` | none: the daemon schedules in-process. Set it (the site's own Redis) to schedule on BullMQ |
+| `SUBMITFLEET_DISCOVERY_BATCH`, `_CONCURRENCY` | `24` hosts a pass, `6` at once |
+| `SUBMITFLEET_DISCOVERY_TOPUP` | on with discovery: the admins' own workspaces get new directories queued (one product scouts, all follow once the form works). `off` to disable |
 
 ## Surfaces
 

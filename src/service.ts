@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildKit } from './assisted.js';
 import { relevance } from './relevance.js';
+import { Discovery } from './discovery.js';
 import { extractFacts, fetchPublic } from './extract.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { builtinAdapters } from './adapters/index.js';
@@ -60,6 +61,10 @@ const LOGO_TYPES: Record<string, { ext: string; magic: (b: Buffer) => boolean }>
 export const MAX_LOGO_BYTES = 1_000_000;
 
 const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+/** Untried directories one of our products scouts in a single campaign. */
+const SCOUT_CHUNK = 25;
+/** New working directories that make a campaign for a product at once; fewer wait until its last campaign is a day old. */
+const FAN_OUT_AT = 10;
 
 export class SubmitFleet {
   readonly adapters: Map<string, Adapter>;
@@ -70,6 +75,10 @@ export class SubmitFleet {
   readonly hooks: Webhooks;
   /** Workspace key vaults: account credentials are sealed to them and open only while unlocked (memory only). */
   readonly vaults: Vaults;
+  /** The queue of sites being read for whether they take listings. */
+  readonly discovery: Discovery;
+  /** The running discovery daemon, when this process has that role (set by `serve`). */
+  discoveryDaemon: { status(): Promise<Record<string, unknown>> } | null = null;
 
   private constructor(
     readonly db: Db,
@@ -82,6 +91,7 @@ export class SubmitFleet {
     this.vaults = new Vaults(db, this.secretKey);
     this.fetchImpl = config.fetch ?? fetch;
     this.now = config.now ?? Date.now;
+    this.discovery = new Discovery(db, this.now);
     this.hooks = createWebhooks(db, {
       source: (config.publicOrigin ?? 'https://submitfleet.pwa.pit.world').replace(/\/+$/, ''),
       secretKey: this.secretKey,
@@ -331,9 +341,108 @@ export class SubmitFleet {
     }
   }
 
+  // ── Our own workspaces: new directories go in line by themselves ──
+
+  private topUpTurn = 0;
+  /**
+   * Puts newly found directories in line for the automatic runner, for the admins' own workspaces that
+   * have automatic submission on. Nobody clicks anything.
+   *
+   * - Scout: a directory nobody has tried, whose HTML says its form can be filed, goes to ONE product
+   *   first. If it turns out to have a CAPTCHA, that cost one try, not one per product.
+   * - Fan out: a directory whose form the runner has filed goes to every product it fits.
+   *
+   * A customer's campaigns are theirs to start: this never touches a workspace that is not an admin's own.
+   */
+  houseTopUp = async (opts: { scoutQueue?: number; products?: number } = {}) => {
+    const scoutQueue = opts.scoutQueue ?? 300;
+    const perPass = opts.products ?? 10;
+    const out = { workspaces: 0, scouted: 0, fanned: 0, campaigns: 0 };
+    const on = await all<{ workspace_id: string }>(this.db, 'SELECT s.workspace_id FROM auto_settings s JOIN workspaces w ON w.id = s.workspace_id WHERE s.enabled = 1 AND w.paused = 0');
+    for (const { workspace_id: wsId } of on) {
+      if (this.auto.config.elsewhere?.includes(wsId) || !(await this.billing.isAdmin(wsId))) continue;
+      const owner = await one<{ user_id: string }>(this.db, "SELECT user_id FROM memberships WHERE workspace_id = ? AND role = 'owner' ORDER BY created_at LIMIT 1", wsId);
+      if (!owner) continue;
+      const a: Actor = { workspaceId: wsId, role: 'owner', id: `user:${owner.user_id}` };
+      const mine = (await products.listProducts(this.db, wsId, 1000, 0)).filter((p) => p.approved_at);
+      if (!mine.length) continue;
+      out.workspaces++;
+      const launch = async (productId: string, slugs: string[]): Promise<number> => {
+        if (!slugs.length) return 0;
+        const plan = await this.campaignPlan(a, { productId, destinations: slugs, channels: catalog.DEFAULT_CHANNELS, includeUnknownPricing: true });
+        out.campaigns++;
+        if (plan.counts.executable === 0) {
+          // Planned and found shut (a duplicate, a paid route): the targets stay as the record, so it is not planned again.
+          await campaigns.cancelCampaign(this.db, wsId, plan.campaign.id).catch(() => undefined);
+          return 0;
+        }
+        const req = await this.approvalRequest(a, plan.campaign.id);
+        await this.approvalGrant(a, plan.campaign.id, req.scope_hash);
+        return (await this.campaignRun(a, plan.campaign.id)).queued;
+      };
+
+      // Scout: keep a line of untried, promising directories, one product each.
+      const waiting = Number((await one<{ n: number }>(
+        this.db,
+        `SELECT COUNT(*) AS n FROM intents i JOIN destinations d ON d.id = i.destination_id LEFT JOIN directory_memory m ON m.destination_id = d.id
+          WHERE i.workspace_id = ? AND i.state = 'needs_human' AND m.destination_id IS NULL AND d.auto_hint = 'likely' AND d.discovered_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id)`,
+        wsId,
+      ))?.n ?? 0);
+      if (waiting < scoutQueue) {
+        const fresh = (await all<Record<string, unknown>>(
+          this.db,
+          `SELECT d.* FROM destinations d LEFT JOIN directory_memory m ON m.destination_id = d.id
+            WHERE d.archived = 0 AND d.disabled = 0 AND m.destination_id IS NULL AND d.auto_hint = 'likely' AND d.discovered_at IS NOT NULL
+              AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid' AND d.channel IN ('directory', 'product-launch-site')
+              AND NOT EXISTS (SELECT 1 FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.destination_id = d.id AND c.workspace_id = ?)
+            ORDER BY (d.badge_program = 'required') DESC, d.discovered_at LIMIT ?`,
+          wsId, (scoutQueue - waiting) * 3,
+        )).map(catalog.rowToDestination);
+        let room = scoutQueue - waiting;
+        // A handful of directories per product, so a pass makes a dozen campaigns, not one per directory. A product
+        // only gets directories that would take it: an AI-only directory goes to an AI product.
+        let pool = fresh;
+        for (let k = 0; k < mine.length && pool.length && room > 0; k++) {
+          const p = mine[(this.topUpTurn + k) % mine.length]!;
+          const take = pool.filter((d) => relevance(p, d).fit !== 'weak').slice(0, Math.min(SCOUT_CHUNK, room));
+          if (!take.length) continue;
+          const taken = new Set(take.map((d) => d.slug));
+          pool = pool.filter((d) => !taken.has(d.slug));
+          room -= taken.size;
+          out.scouted += await launch(p.id, [...taken]);
+        }
+      }
+
+      // Fan out: a few products each pass, every directory that works and that they are not in line for yet. One
+      // new directory does not make a campaign of its own until a day has passed: ten do at once.
+      for (let k = 0; k < Math.min(perPass, mine.length); k++) {
+        const p = mine[(this.topUpTurn + k) % mine.length]!;
+        const works = (await all<Record<string, unknown>>(
+          this.db,
+          `SELECT d.* FROM destinations d JOIN directory_memory m ON m.destination_id = d.id AND m.outlook = 'works'
+            WHERE d.archived = 0 AND d.disabled = 0 AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid'
+              AND NOT EXISTS (SELECT 1 FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.destination_id = d.id AND c.product_id = ?)
+            LIMIT 500`,
+          p.id,
+        )).map(catalog.rowToDestination).filter((d) => relevance(p, d).fit !== 'weak');
+        if (!works.length) continue;
+        if (works.length < FAN_OUT_AT) {
+          const last = (await one<{ at: string | null }>(this.db, 'SELECT MAX(created_at) AS at FROM campaigns WHERE product_id = ?', p.id))?.at;
+          if (last && this.now() - Date.parse(last) < 86_400_000) continue;
+        }
+        out.fanned += await launch(p.id, works.map((d) => d.slug));
+      }
+      this.topUpTurn = (this.topUpTurn + perPass) % mine.length;
+    }
+    return out;
+  };
+
   // ── Catalog ──
-  catalogSearch = (query?: string, limit?: number, offset?: number, filter: { channels?: string[]; pricing?: string[] } = {}) =>
+  catalogSearch = (query?: string, limit?: number, offset?: number, filter: Pick<catalog.ListOptions, 'channels' | 'pricing' | 'auto' | 'badge' | 'discovered'> = {}) =>
     catalog.listDestinations(this.db, { query, limit, offset, ...filter });
+  /** What the discovery daemon is doing, with the queue's numbers. Public: it names no customer and no secret. */
+  discoveryStatus = async () => ({ on: Boolean(this.discoveryDaemon), queue: await this.discovery.stats(), daemon: this.discoveryDaemon ? await this.discoveryDaemon.status().catch(() => null) : null });
   catalogGet = async (slug: string) => {
     const d = await catalog.getDestination(this.db, slug);
     if (!d) throw new SubmitFleetError('not_found', `destination ${slug}`);
@@ -694,10 +803,21 @@ export class SubmitFleet {
     return out;
   };
 
-  catalogStats = () => catalog.catalogStats(this.db, new Set(this.adapters.keys()));
+  private statsAt = 0;
+  private statsValue: (catalog.CatalogStats & { discovery: Awaited<ReturnType<Discovery['stats']>> }) | null = null;
+  /** Catalog and discovery numbers. Counted over the whole catalog, so a large one is kept for a minute: the home page shows them on every visit. */
+  catalogStats = async () => {
+    if (this.statsValue && this.now() - this.statsAt < 60_000 && this.now() >= this.statsAt) return this.statsValue;
+    const v = { ...(await catalog.catalogStats(this.db, this.now())), discovery: await this.discovery.stats() };
+    // A small catalog is counted every time; only a large one is worth remembering.
+    this.statsValue = v.total + v.discovery.hosts > 5000 ? v : null;
+    this.statsAt = this.now();
+    return v;
+  };
 
   /** Loads the bundled catalogs (awesome-submitlist CC0, startupsauce and launch-directories facts) and the reviewed seed records. Idempotent. */
   loadBundledCatalog = async () => {
+    this.statsValue = null;
     const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'catalog');
     // Bundled lists, imported in order. A later list only adds domains the earlier ones lack (deduped when the
     // file was built), so it never overwrites the richer awesome-submitlist records.
