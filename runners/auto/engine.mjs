@@ -1,6 +1,6 @@
 // Files one product on one directory: read the page, fill what is asked from the approved facts, send
 // it, and believe only what the directory then says. Every way it can end is a status and a reason.
-import { already, ANSWER, authLink, CAPTCHA, complaints, confirmation, emailWay, factFor, freeWay, guesses, HEARD, heard, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, stopped, submitButton, WATCH, wayIn } from './page.mjs';
+import { already, ANSWER, authLink, CAPTCHA, carried, sum, complaints, confirmation, emailWay, factFor, freeWay, guesses, HEARD, heard, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, stopped, submitButton, WATCH, wayIn } from './page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keyOf = (f) => `${f.type}|${(f.label || f.hint || f.name).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)}`;
@@ -15,7 +15,7 @@ export async function submit(o) {
   const log = o.log ?? (() => {});
   const settle = o.settleMs ?? 2500;
   const [first, ...rest] = (facts['fact.founder'] ?? '').trim().split(/\s+/);
-  const values = { ...facts, 'founder.first': first, 'founder.last': rest.join(' '), heard: 'SubmitFleet', 'account.name': `${facts.name} Team`, 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
+  const values = { ...facts, team: 'Team', 'founder.first': first, 'founder.last': rest.join(' '), heard: 'SubmitFleet', 'account.name': `${facts.name} Team`, 'account.email': account.email, 'account.username': account.username, 'account.password': account.password };
   // The product's public contact is the customer's; accounts and verification mail use the mailbox.
   const learned = { ...(o.recipe?.map ?? {}) };
   const seen = new Set();
@@ -87,8 +87,12 @@ export async function submit(o) {
       if (f.type === 'file') { const w = factFor(f) ?? (o.pictures && !f.label ? 'shot' : null); if (o.pictures?.[w]) plan.set(f.n, { fact: w }); else if (f.required) open.push(f); continue; }
       const known = learned[keyOf(f)];
       let fact = known?.fact ?? (f.options ? null : factFor(f));
-      // An account needs a name even where the customer gave no person's.
-      if (fact === 'fact.founder' && !values[fact] && p.fields.some((x) => x.type === 'password')) fact = 'account.name';
+      // A contact needs a name even where the customer gave no person's.
+      if (fact === 'fact.founder' && !values[fact]) fact = 'account.name';
+      if ((fact === 'founder.first' || fact === 'founder.last') && !values['fact.founder']) fact = fact === 'founder.first' ? 'name' : 'team';
+      // A small sum asked instead of a CAPTCHA.
+      const n_ = !f.options && sum(f);
+      if (n_) { values[`sum.${f.n}`] = n_; plan.set(f.n, { fact: `sum.${f.n}` }); continue; }
       if (known?.option && f.options?.includes(known.option)) plan.set(f.n, { option: known.option });
       else if (fact && values[fact]) plan.set(f.n, { fact });
       else if (f.options ? !f.value || PLACEHOLDER.test(f.value) || f.required : f.required && !f.value) open.push(f);
@@ -130,7 +134,7 @@ export async function submit(o) {
           await again((n) => b.fill(n, v));
         }
         filled.push(f.n);
-        if (!String(a.fact ?? '').startsWith('account.')) learned[keyOf(f)] = a;
+        if (!/^(account|sum)\./.test(String(a.fact ?? ''))) learned[keyOf(f)] = a;
       } catch (e) {
         if (e.name === 'BrowserGone' || e.constructor.name === 'BrowserGone') throw e;
         log(`could not fill ${f.label || f.name}: ${e.message}`);
@@ -140,6 +144,13 @@ export async function submit(o) {
     // Boxes: the free plan, and agreements the form will not go without. Never a newsletter.
     for (const f of p.fields.filter((x) => x.type === 'radio' && !x.value)) if (/free|\$0\b|basic/i.test(`${f.label} ${f.option}`) && !/\$[1-9]/.test(f.label)) await b.check(f.n).catch(() => {});
     for (const f of p.fields.filter((x) => x.type === 'checkbox' && !x.value)) if (/agree|accept|terms|policy|guideline|confirm|i am (the|an|authorized)|own(er)? of|i have read|conditions|rules/i.test(f.label) && !/newsletter|marketing|updates|offers|promot/i.test(f.label)) await (f.custom ? b.click(f.n) : b.check(f.n)).catch(() => {});
+    // Boxes that are a choice, where none is ticked yet: where it runs, and how it is priced.
+    const boxes = p.fields.filter((x) => x.type === 'checkbox');
+    const group = (re) => boxes.filter((x) => re.test(x.label.trim()));
+    const tick = async (set, want) => { if (set.length >= 2 && !set.some((x) => x.value)) { const f = set.find((x) => want.test(x.label.trim())); if (f) await (f.custom ? b.click(f.n) : b.check(f.n)).catch(() => {}); } };
+    await tick(group(/^(web|web ?app|website|ios|android|windows|mac ?os|linux|desktop|mobile|browser extension|chrome extension|api|cli|other)\b/i), /^(web|web ?app|website)\b/i);
+    const price = String(facts['fact.pricing_model'] ?? '').toLowerCase();
+    await tick(group(/^(free|freemium|paid|free trial|subscription|one[- ]time|open[- ]source)\b/i), /paid|subscription/.test(price) && !/free/.test(price) ? /^paid\b/i : /freemium/.test(price) || !price ? /^freemium\b/i : /^free\b/i);
     // Many forms only enable their button once they are filled in, so it is looked for now.
     let now = await b.eval(READ);
     const keys = new Set(filled.map((n) => keyOf(p.fields.find((f) => f.n === n))));
@@ -335,13 +346,21 @@ export async function submit(o) {
       if (q.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
       const why = [...complaints(before, q), ...(word.refused ? [word.refused] : []), ...(h.alive && !h.net.length ? stopped(q, filled) : [])];
       if (why.length) return end('needs_human', `the form refused it: ${why.join('; ')}`.slice(0, 280));
-      // No words, but the site's server took the request and the form is gone or empty again: it has it.
-      const kept = q.fields.filter((f) => !['checkbox', 'radio', 'file', 'select', 'combo', 'password'].includes(f.type) && f.value).length;
-      if (word.took && (q.url !== p.url || !kept)) return end('submitted', null, { confirmation: word.took, listing_url: q.url !== p.url ? q.url : null, outlook: 'works' });
+      // No words, but the site's own server took the request that carried the form, and the form is plainly done with:
+      // the same form emptied again, or another page with nothing left to fill in. A next step is neither.
+      const typed = (x) => x.fields.filter((f) => !['checkbox', 'radio', 'file', 'select', 'combo', 'password', 'search'].includes(f.type));
+      const emptied = q.url === p.url && typed(q).length > 0 && JSON.stringify(typed(q).map(keyOf)) === JSON.stringify(typed(p).map(keyOf)) && !typed(q).some((f) => f.value);
+      const left = q.url !== p.url && !typed(q).length;
+      if (word.took && (emptied || left)) return end('submitted', null, { confirmation: word.took, listing_url: left ? q.url : null, outlook: 'works' });
       const next = kind(q);
       if (next === 'payment') return end('skipped', 'only paid listings', { outlook: 'paid' });
-      // Another step, a sign-in, or nothing at all. Nothing at all may still have sent it: never again.
-      if (q.url === p.url && JSON.stringify(q.fields.map(keyOf)) === JSON.stringify(p.fields.map(keyOf))) return end('unconfirmed', 'the form was sent, but the site said nothing');
+      // Another step, a sign-in, or nothing at all.
+      if (q.url === p.url && JSON.stringify(q.fields.map(keyOf)) === JSON.stringify(p.fields.map(keyOf))) {
+        // The page is still the one that was watched and it asked its server for nothing: the form never left it.
+        if (h.alive && !carried(h, host).length && typed(q).some((f) => f.value)) { sent--; return end('needs_human', `the form did not go${h.said?.length ? `: ${h.said.at(-1).slice(0, 120)}` : ': the page held it back without saying why'}`, { outlook: 'unclear' }); }
+        // It may still have arrived: never again.
+        return end('unconfirmed', 'the form was sent, but the site said nothing');
+      }
       continue;
     }
 

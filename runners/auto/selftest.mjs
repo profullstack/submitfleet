@@ -75,6 +75,16 @@ const server = createServer(async (q, s) => {
     case '/dupe': return post ? send(page('Submit', `<p>This website has already been submitted to our directory.</p>${FORM()}`)) : send(page('Submit', FORM()));
     // A CAPTCHA, and the answer a solver gives is what the site checks.
     case '/robot': return post ? (f['g-recaptcha-response'] === 'tok-123' ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', `<p>Invalid captcha, please try again.</p>${ROBOT()}`))) : send(page('Submit', ROBOT()));
+    // A first step whose server answers and whose next step is empty: not done, the second step is.
+    case '/steps': return send(page('Submit', `<form id=a><p><label>Tool name * <input name=n required></label><p><label>Website * <input type=url name=u required></label><p><button>Continue</button></form><script>a.onsubmit=(e)=>{e.preventDefault();fetch('/api/items',{method:'POST',body:new URLSearchParams(new FormData(a))}).then(()=>{document.body.innerHTML='<h1>Submit</h1><form method=post action="/steps-2"><p><label>Tagline * <input name=t required></label><p>Tell us about it<br><textarea name=d required></textarea><p><button>Submit tool</button></form>'})}</script>`));
+    case '/api/items': return s.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    case '/steps-2': return send(page('Done', '<p>Thanks! Your product is in the review queue.</p>'));
+    // The page holds the form back and asks its server for nothing: it never left, so it was not sent.
+    case '/mute': return send(page('Submit', `${FORM()}<script>document.forms[0].onsubmit=(e)=>{e.preventDefault()}</script>`));
+    // Boxes that are a choice: one has to be ticked before the form goes.
+    case '/boxes': return send(page('Submit', `${FORM('<p>Platforms</p><label><input type=checkbox name=web> Web</label><label><input type=checkbox name=ios> iOS</label><label><input type=checkbox name=android> Android</label>')}<p id=m></p><script>document.forms[0].onsubmit=(e)=>{e.preventDefault();const f=document.forms[0];if(!f.web.checked&&!f.ios.checked&&!f.android.checked){m.textContent='Choose at least one platform.';return}fetch('/api/tools',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(()=>f.reset())}</script>`));
+    // A small sum instead of a CAPTCHA, and a contact's name where the customer gave no person's.
+    case '/sum': return post ? (f.q === '7' ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', `<p>Submission failed. There was a problem with your submission: answer the math equation.</p>${FORM()}`))) : send(page('Submit', FORM('<p><label>Contact Name * <input name=c required></label><p><label>Are you human? What is 3 + 4 * <input name=q required></label>')));
     // A newsletter box is not a way to sign in.
     case '/letter': return send(page('Tools weekly', '<p>The best new tools every week, read by thousands of makers around the whole world, free.</p><a href="/x-login">Sign in</a><form method=post><input type=email name=nl placeholder="you@example.com" required><button>Subscribe</button></form>'));
     default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
@@ -139,6 +149,11 @@ await expect('/robot', 'needs_human', (r) => r.outlook === 'captcha' && !got['/r
 await expect('/robot', 'submitted', (_r, f) => f['g-recaptcha-response'] === 'tok-123', false, async (c) => (c.kind === 'recaptcha_v2' && c.site_key.startsWith('6Lpractice') && c.website_url.endsWith('/robot') ? 'tok-123' : null));
 await expect('/robot', 'needs_human', (r) => r.outlook === 'captcha', false, async () => null);
 await expect('/letter', 'needs_human', (r) => r.outlook === 'no_form' && !got['/letter']);
+// Engine 6: a next step is not the end, a form that never left the page was not sent, and what forms ask besides the profile.
+await expect('/steps', 'submitted', (r) => /Thanks/.test(r.confirmation) && got['/steps-2']?.t && got['/api/items']?.n === facts.name);
+await expect('/mute', 'needs_human', (r) => /did not go/.test(r.reason) && r.evidence?.kind === 'product_form');
+await expect('/boxes', 'submitted', (r) => /accepted the form/.test(r.confirmation) && got['/api/tools']?.web === 'on' && !got['/api/tools']?.ios);
+await expect('/sum', 'submitted', (_r, f) => f.q === '7' && f.c === `${facts.name} Team`);
 // The model is only asked what code cannot settle, and only for a number.
 {
   const asked = [];
