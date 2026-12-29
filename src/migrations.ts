@@ -548,4 +548,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS auto_runs_one_per_directory ON auto_runs (work
 
 ALTER TABLE directory_memory ADD COLUMN engine INTEGER NOT NULL DEFAULT 1`,
   },
+  {
+    // Engine 5 took a site's saved draft for the submission itself (2026-12-29, one run before it was stopped). What
+    // it counted on its server's answer alone goes back to unconfirmed, is not sent again, and is not counted.
+    version: 15,
+    sql: `INSERT INTO intent_events (intent_id, at, kind, from_state, to_state, data_json)
+  SELECT r.intent_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'correction', 'submitted', 'needs_human', json_object('reason', 'a saved draft was taken for the submission', 'run', r.id, 'read', r.confirmation)
+  FROM auto_runs r JOIN intents i ON i.id = r.intent_id
+  WHERE r.status = 'submitted' AND r.engine = 5 AND r.confirmation LIKE 'The site accepted the form (its server answered%' AND i.state = 'submitted' AND i.receipt_id = 'auto:' || r.id;
+
+UPDATE intents SET state = 'needs_human', reason_code = 'auto_unconfirmed', receipt_id = NULL, submitted_at = NULL, listing_url = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE state = 'submitted' AND receipt_id IN (SELECT 'auto:' || id FROM auto_runs WHERE status = 'submitted' AND engine = 5 AND confirmation LIKE 'The site accepted the form (its server answered%');
+
+UPDATE auto_runs SET status = 'unconfirmed', reason = 'the site did not clearly confirm it', confirmation = NULL
+  WHERE status = 'submitted' AND engine = 5 AND confirmation LIKE 'The site accepted the form (its server answered%'`,
+  },
 ];

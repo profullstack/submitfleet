@@ -31,8 +31,14 @@ rented for that customer alone, and reports what the directory said.
   c0mpute's `captcha-buster` and the answer is handed to the form. Three solves a run at most; without the key, or when
   the site still refuses, the run ends as before. A site that blocks the browser outright is never worked around.
 - **No form found.** Before giving up, the usual places are looked at once (`/submit`, `/add`, `/submit-tool`, ...).
-- **Silence.** A form whose page says nothing counts when the site's own server took the request and the form is
-  gone or empty again. "Already submitted" counts too: the earlier try arrived.
+- **Silence.** A form whose page says nothing counts only when the site's own server took the request that carried
+  it and the form is plainly done with: the same form emptied again, or another page with nothing left to fill in.
+  A next step, a preview or a saved draft is none of that (engine 5 counted one; migration 15 took it back).
+  "Already submitted" counts too: the earlier try arrived.
+- **Not sent.** When the page asked its server for nothing after the button was pressed, the form never left it. That
+  is `needs_human` with what the page said, and a later engine may try again; it is not "sent, unconfirmed".
+- **What forms ask besides the profile (engine 6).** A small sum instead of a CAPTCHA, a contact name where the
+  customer gave no person's, and boxes that are a choice (Web among platforms, the pricing model).
 - **Second looks.** A run that stopped or broke before sending is handed out again to a newer engine. A form that was
   sent and never confirmed gets one more try from engine 5 on, never a third.
 - **Several browsers.** Our own (admin) workspace is worked by up to `SUBMITFLEET_AUTO_LANES` browsers at once, never

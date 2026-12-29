@@ -246,7 +246,14 @@ export const WATCH = `(() => {
 })()`;
 export const HEARD = `JSON.stringify(window.__sf ? { alive: true, said: window.__sf.said, net: window.__sf.net } : { alive: false, said: [], net: [] })`;
 
-const NO = /error|fail|invalid|required|wrong|unable|could ?n.t|can ?not|too (short|long|many)|not (allowed|valid|found)|already|please /i;
+const NO = /error|fail|invalid|required|wrong|unable|could ?n.t|can ?not|can.t be|too (short|long|many)|not (allowed|valid|found)|already|please |at least|must (be|have|contain|select|choose)|choose (a|an|one|at)|select (a|an|one|at)|is missing|problem with|try again|blank/i;
+const base2 = (x) => x.split('.').slice(-2).join('.');
+/**
+ * The requests that could have carried the form: to the site itself or the service behind its forms, and not its
+ * counters, previews, drafts, sign-ins or saved state.
+ */
+export const carried = (h, pageHost) => h.net.filter((n) => (base2(n.host) === base2(pageHost) || /supabase|convex|firebase|formspree|tally|airtable|getform|formspark|basin|web3forms|hsforms|typeform/.test(n.host))
+  && !/analytic|track|event|collect|vitals|telemetry|pageview|session|csrf|\blog\b|ping|beacon|view|search|suggest|upload|presign|auth|like|vote|state|preview|draft|autosave|validat|check|lookup|scrape|fetch|metadata|import|extract|token|refresh/i.test(n.path ?? ''));
 /** What a passing message or the site's own answer says about the form: { said } it has it, { refused } it does not. */
 export function heard(h, pageHost) {
   const base = (x) => x.split('.').slice(-2).join('.');
@@ -259,7 +266,7 @@ export function heard(h, pageHost) {
   const t = h.said.find((x) => x.length < 160 && NO.test(x) && !/required fields? (are )?marked/i.test(x));
   if (t) return { refused: t };
   // No words at all, but the site's own server took the request that carried the form. Not its counters and trackers.
-  const took = h.net.find((n) => base(n.host) === base(pageHost) && n.status >= 200 && n.status < 300 && !/analytic|track|event|collect|vitals|telemetry|pageview|session|csrf|log\b|ping|beacon|view|search|suggest|upload|presign|auth|like|vote/i.test(n.path ?? '') && !/"(error|errors)"\s*:\s*(?!null|\[\]|\{\}|""|false)|"(success|ok)"\s*:\s*false/i.test(n.body));
+  const took = carried(h, pageHost).find((n) => n.status >= 200 && n.status < 300 && !/"(error|errors)"\s*:\s*(?!null|\[\]|\{\}|""|false)|"(success|ok)"\s*:\s*false/i.test(n.body));
   return took ? { took: `The site accepted the form (its server answered ${took.status} at ${(took.path ?? '').slice(0, 60)})` } : {};
 }
 /** Fields the browser itself would not send the form without. Only when what was typed is still there. */
@@ -272,7 +279,7 @@ export const freeWay = (p, seen) => p.buttons.find((b) => !b.off && !seen.has(`$
 export function complaints(before, after) {
   const bad = after.fields.filter((f) => f.bad).map((f) => f.label || f.name);
   const old = before.text;
-  const said = [...after.text.matchAll(/[^.!?\n]{0,60}(is required|required field|please (enter|fill|select|choose|provide|add|upload)|invalid|must be|too (short|long)|already (exists|registered|taken|in use|been submitted|listed))[^.!?\n]{0,80}/gi)].map((m) => m[0].trim()).filter((q) => !old.includes(q));
+  const said = [...after.text.matchAll(/[^.!?\n]{0,60}(is required|required field|please (enter|fill|select|choose|provide|add|upload|answer|complete)|invalid|must be|too (short|long)|already (exists|registered|taken|in use|been submitted|listed)|submission failed|there was (a |an )?(problem|error)|something went wrong|can(no|.)t be blank|at least (one|\d+)|answer the (math|question)|incorrect (answer|captcha))[^.!?\n]{0,80}/gi)].map((m) => m[0].trim()).filter((q) => !old.includes(q));
   return [...new Set([...bad, ...said])].slice(0, 4);
 }
 
@@ -297,4 +304,14 @@ export function already(before, after, extra = '') {
     if (!old.includes(q) && !/e-?mail|account|user ?name|address|password|sign|log[ -]?in/i.test(q)) return q.slice(0, 240);
   }
   return null;
+}
+
+/** "What is 3 + 4?": the small sum some forms ask instead of a CAPTCHA. The answer, or null when it asks none. */
+export function sum(f) {
+  const w = `${f.label} ${f.hint}`;
+  const m = w.match(/(\d{1,3})\s*([+\-−x×*])\s*(\d{1,3})\s*(=|\?)?/i);
+  // Said to be a sum, or written as one ("3 + 4 = ?"): a range such as "5-10 people" is neither.
+  if (!m || !(/math|equation|\bsum\b|human|robot|spam|captcha/i.test(w) || m[4])) return null;
+  const [a, b] = [Number(m[1]), Number(m[3])];
+  return String(m[2] === '+' ? a + b : /[-−]/.test(m[2]) ? a - b : a * b);
 }
