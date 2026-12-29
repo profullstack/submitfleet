@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { serve } from '@hono/node-server';
+import { discoveryFromEnv, startDiscovery } from './discovery-daemon.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -532,6 +533,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         log(`submitfleet listening on http://${process.env.HOST ?? '127.0.0.1'}:${port}`);
         // Customer webhooks: drain the outbox in the background (once per server, never per request).
         fleet.hooks.start();
+        // Discovery: finds more places to submit to, as a role of this process (SUBMITFLEET_DISCOVERY=on).
+        const discovery = discoveryFromEnv();
+        if (discovery) fleet.discoveryDaemon = startDiscovery(fleet, { ...discovery, log: (...a: unknown[]) => void log(`[discovery] ${a.join(' ')}`) });
         if (!o['no-worker']) await loop(fleet.worker(), Number(process.env.SUBMITFLEET_WORKER_INTERVAL_MS ?? 5000));
         else await new Promise(() => {});
         return EXIT.ok;

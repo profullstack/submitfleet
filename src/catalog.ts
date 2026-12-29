@@ -59,6 +59,15 @@ export interface Destination {
   monthly_traffic: number | null;
   website_url: string | null;
   logo_url: string | null;
+  /** A guess from the site's own HTML at whether its form can be filed automatically: likely, maybe, unlikely. */
+  auto_hint: string | null;
+  auto_hint_why: string | null;
+  /** `required`: a free listing depends on a badge or link back; `offered`: the directory has one. */
+  badge_program: string | null;
+  /** When discovery added it; null for the bundled and reviewed records. */
+  discovered_at: string | null;
+  /** What the automatic runner found the last time it tried the form (`works`, `captcha`, ...), if it has. */
+  outlook?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -172,34 +181,84 @@ export async function getDestination(db: Db, idOrSlug: string): Promise<Destinat
   return r ? rowToDestination(r) : null;
 }
 
-export async function listDestinations(
-  db: Db,
-  opts: { query?: string; includeArchived?: boolean; limit?: number; offset?: number; channels?: string[]; pricing?: string[] } = {},
-): Promise<Destination[]> {
+export interface ListOptions {
+  query?: string;
+  includeArchived?: boolean;
+  limit?: number;
+  offset?: number;
+  channels?: string[];
+  pricing?: string[];
+  /** Only these slugs. */
+  slugs?: string[];
+  /** `works`: the automatic runner has filed this form; `likely`: it works or its HTML says it should. */
+  auto?: 'works' | 'likely';
+  /** Only directories that list for free against a badge. */
+  badge?: boolean;
+  /** Only what discovery added. */
+  discovered?: boolean;
+}
+
+function listWhere(opts: ListOptions): { where: string; args: unknown[] } {
   const where: string[] = [];
   const args: unknown[] = [];
-  if (!opts.includeArchived) where.push('archived = 0');
+  if (!opts.includeArchived) where.push('d.archived = 0');
   if (opts.channels?.length) {
-    where.push(`channel IN (${opts.channels.map(() => '?').join(', ')})`);
+    where.push(`d.channel IN (${opts.channels.map(() => '?').join(', ')})`);
     args.push(...opts.channels);
   }
   if (opts.pricing?.length) {
-    where.push(`fee_status IN (${opts.pricing.map(() => '?').join(', ')})`);
+    where.push(`d.fee_status IN (${opts.pricing.map(() => '?').join(', ')})`);
     args.push(...opts.pricing);
   }
+  if (opts.slugs) {
+    where.push(`d.slug IN (${opts.slugs.map(() => '?').join(', ') || 'NULL'})`);
+    args.push(...opts.slugs);
+  }
+  if (opts.auto === 'works') where.push("m.outlook = 'works'");
+  else if (opts.auto === 'likely') where.push("(m.outlook = 'works' OR (m.outlook IS NULL AND d.auto_hint = 'likely'))");
+  if (opts.badge) where.push("d.badge_program = 'required'");
+  if (opts.discovered) where.push('d.discovered_at IS NOT NULL');
   if (opts.query) {
-    where.push('(name LIKE ? OR slug LIKE ? OR canonical_domain LIKE ? OR categories_json LIKE ? OR description LIKE ?)');
+    where.push('(d.name LIKE ? OR d.slug LIKE ? OR d.canonical_domain LIKE ? OR d.categories_json LIKE ? OR d.description LIKE ?)');
     const q = `%${opts.query}%`;
     args.push(q, q, q, q, q);
   }
+  return { where: where.length ? `WHERE ${where.join(' AND ')}` : '', args };
+}
+
+const LIST_FROM = 'FROM destinations d LEFT JOIN directory_memory m ON m.destination_id = d.id';
+
+/**
+ * Catalog entries, the ones worth a submission first: forms the automatic runner has filed, then the
+ * best known sites, then the ones whose HTML says the form can be filed.
+ */
+export async function listDestinations(db: Db, opts: ListOptions = {}): Promise<Destination[]> {
+  const { where, args } = listWhere(opts);
   const rows = await all<Row>(
     db,
-    `SELECT * FROM destinations ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(domain_rating, -1) DESC, slug LIMIT ? OFFSET ?`,
+    `SELECT d.*, m.outlook AS outlook ${LIST_FROM} ${where}
+      ORDER BY (m.outlook = 'works') DESC, COALESCE(d.domain_rating, -1) DESC, (d.auto_hint = 'likely') DESC, (d.auto_hint = 'unlikely'), d.slug LIMIT ? OFFSET ?`,
     ...args,
     opts.limit ?? 500,
     opts.offset ?? 0,
   );
   return rows.map(rowToDestination);
+}
+
+export async function countDestinations(db: Db, opts: ListOptions = {}): Promise<number> {
+  const { where, args } = listWhere(opts);
+  return Number((await one<{ n: number }>(db, `SELECT COUNT(*) AS n ${LIST_FROM} ${where}`, ...args))?.n ?? 0);
+}
+
+/** Every destination, a page at a time: the catalog is too large to hold in memory at once. */
+async function eachDestination(db: Db, fn: (d: Destination) => void): Promise<void> {
+  let last = '';
+  for (;;) {
+    const rows = await all<Row>(db, 'SELECT * FROM destinations WHERE archived = 0 AND id > ? ORDER BY id LIMIT 2000', last);
+    if (!rows.length) return;
+    for (const r of rows) fn(rowToDestination(r));
+    last = String(rows[rows.length - 1]!.id);
+  }
 }
 
 export async function archiveDestination(db: Db, slug: string): Promise<void> {
@@ -305,7 +364,6 @@ export interface EngineCoverage {
 }
 
 export async function engineCoverage(db: Db, opts: QualificationOptions): Promise<EngineCoverage> {
-  const ds = await listDestinations(db, { includeArchived: false, limit: 100_000 });
   const groups = {
     discovered: new Set<string>(),
     source_labeled_free: new Set<string>(),
@@ -316,14 +374,16 @@ export async function engineCoverage(db: Db, opts: QualificationOptions): Promis
   };
   const qualifying: { slug: string; listing_group: string }[] = [];
   const blocker_counts: Record<string, number> = {};
-  for (const d of ds) {
+  const taken = new Set<string>();
+  await eachDestination(db, (d) => {
     const q = qualify(d, opts);
     for (const [stage, ok] of Object.entries(q.stages)) if (ok) groups[stage as keyof typeof groups].add(d.listing_group);
-    if (q.stages.release_qualifying && !qualifying.some((x) => x.listing_group === d.listing_group)) {
+    if (q.stages.release_qualifying && !taken.has(d.listing_group)) {
+      taken.add(d.listing_group);
       qualifying.push({ slug: d.slug, listing_group: d.listing_group });
     }
     for (const b of q.blockers) blocker_counts[b] = (blocker_counts[b] ?? 0) + 1;
-  }
+  });
   const n = groups.release_qualifying.size;
   return {
     discovered: groups.discovered.size,
@@ -510,19 +570,32 @@ export interface CatalogStats {
   total: number;
   free: number;
   by_channel: Record<string, number>;
+  /** Directories whose form the automatic runner has filed and had confirmed. */
   automated: number;
+  /** Not tried yet, and their HTML says the form can be filed. */
+  likely: number;
+  /** Free against a badge or a link back. */
+  badge: number;
+  /** Added by discovery, in all and in the last day. */
+  discovered: number;
+  discovered_last_day: number;
 }
 
-export async function catalogStats(db: Db, installed: Set<string>): Promise<CatalogStats> {
-  const ds = await listDestinations(db, { limit: 100_000 });
+export async function catalogStats(db: Db, now: number = Date.now()): Promise<CatalogStats> {
   const by: Record<string, number> = {};
-  let free = 0;
-  let automated = 0;
-  for (const d of ds) {
-    const c = d.channel ?? d.kind;
-    by[c] = (by[c] ?? 0) + 1;
-    if (d.fee_status === 'source_labeled_free' || d.fee_status === 'verified_free') free++;
-    if (qualify(d, { installedAdapters: installed }).stages.release_qualifying) automated++;
-  }
-  return { total: ds.length, free, by_channel: by, automated };
+  for (const r of await all<{ c: string; n: number }>(db, 'SELECT COALESCE(channel, kind) AS c, COUNT(*) AS n FROM destinations WHERE archived = 0 GROUP BY 1')) by[r.c] = Number(r.n);
+  const t = (await one<Record<string, number>>(
+    db,
+    `SELECT COUNT(*) AS total,
+        SUM(d.fee_status IN ('source_labeled_free', 'verified_free')) AS free,
+        SUM(m.outlook = 'works') AS automated,
+        SUM(m.outlook IS NULL AND d.auto_hint = 'likely') AS likely,
+        SUM(d.badge_program = 'required') AS badge,
+        SUM(d.discovered_at IS NOT NULL) AS discovered,
+        SUM(d.discovered_at > ?) AS discovered_last_day
+      ${LIST_FROM} WHERE d.archived = 0`,
+    new Date(now - 86_400_000).toISOString(),
+  ))!;
+  const n = (k: string) => Number(t[k] ?? 0);
+  return { total: n('total'), free: n('free'), by_channel: by, automated: n('automated'), likely: n('likely'), badge: n('badge'), discovered: n('discovered'), discovered_last_day: n('discovered_last_day') };
 }

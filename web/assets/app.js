@@ -746,21 +746,44 @@ async function campaignPage(id) {
 }
 
 // ── Destinations ──
+const autoPill = (d) =>
+  d.outlook === 'works' ? h('span', { class: 'pill green', title: 'SubmitFleet has filed this form automatically and the directory confirmed it' }, 'automatic')
+  : !d.outlook && d.auto_hint === 'likely' ? h('span', { class: 'pill blue', title: 'Not tried yet. Its form has no CAPTCHA and no Google-only sign-in' }, 'likely automatic')
+  : null;
+const badgePill = (d) => (d.badge_program === 'required' ? h('span', { class: 'pill', title: 'Lists for free when its badge or a link back is on your site' }, 'free with badge') : null);
+
 async function destinationsPage() {
   const stats = await api('/catalog-stats');
+  const PAGE = 200;
   const chosen = new Set();
+  const flags = new Set();
   let q = '';
+  let shown = 0;
   const listEl = h('div', { class: 'list' });
-  const load = async () => {
-    const qs = new URLSearchParams({ limit: '500' });
+  const moreBtn = h('button', { class: 'btn', type: 'button' }, 'Show more');
+  const moreEl = h('div', { class: 'filters', hidden: true }, moreBtn);
+  const row = (d) => h('div', { class: 'dest-row' }, h('span'),
+    h('img', { class: 'fav', src: `/d/${d.slug}/icon`, alt: '', loading: 'lazy' }),
+    h('div', { class: 'd' }, h('b', {}, h('a', { href: d.website_url || `https://${d.canonical_domain}`, target: '_blank', rel: 'noopener noreferrer' }, d.name)), h('span', {}, d.description || d.canonical_domain)),
+    h('div', { class: 'nums' }, autoPill(d), badgePill(d), h('span', { class: 'pill' }, channelName(d.channel)), pricePill(d.fee_status), d.domain_rating != null ? h('span', { class: 'pill' }, `DR ${d.domain_rating}`) : null));
+  const load = async (more = false) => {
+    if (!more) shown = 0;
+    const qs = new URLSearchParams({ limit: String(PAGE), offset: String(shown) });
     if (chosen.size) qs.set('channel', [...chosen].join(','));
     if (q) qs.set('q', q);
+    if (flags.has('works')) qs.set('auto', 'works');
+    else if (flags.has('likely')) qs.set('auto', 'likely');
+    if (flags.has('free')) qs.set('pricing', 'source_labeled_free,verified_free');
+    if (flags.has('badge')) qs.set('badge', '1');
+    if (flags.has('new')) qs.set('new', '1');
     const ds = await api(`/catalog?${qs}`);
-    listEl.replaceChildren(...(ds.length ? ds.map((d) => h('div', { class: 'dest-row' }, h('span'),
-      h('img', { class: 'fav', src: `/d/${d.slug}/icon`, alt: '', loading: 'lazy' }),
-      h('div', { class: 'd' }, h('b', {}, h('a', { href: d.website_url || `https://${d.canonical_domain}`, target: '_blank', rel: 'noopener noreferrer' }, d.name)), h('span', {}, d.description || d.canonical_domain)),
-      h('div', { class: 'nums' }, h('span', { class: 'pill' }, channelName(d.channel)), pricePill(d.fee_status), d.domain_rating != null ? h('span', { class: 'pill' }, `DR ${d.domain_rating}`) : null))) : [h('div', { class: 'empty muted' }, 'Nothing matches.')]));
+    const rows = ds.map(row);
+    if (more) listEl.append(...rows);
+    else listEl.replaceChildren(...(rows.length ? rows : [h('div', { class: 'empty muted' }, 'Nothing matches.')]));
+    shown += ds.length;
+    moreEl.hidden = ds.length < PAGE;
   };
+  moreBtn.addEventListener('click', () => load(true));
   const search = h('input', { type: 'search', placeholder: 'Search by name, topic or category' });
   let t;
   search.addEventListener('input', () => {
@@ -768,12 +791,22 @@ async function destinationsPage() {
     t = setTimeout(() => ((q = search.value.trim()), load()), 250);
   });
   await load();
-  return h('div', {}, pageHead('Destinations', `${stats.total} launch sites and directories · ${stats.free} free to list · ${stats.automated} submit automatically`),
-    h('div', { class: 'filters' }, CHANNELS.map(([k, label]) => {
-      const cb = h('input', { type: 'checkbox' });
-      cb.addEventListener('change', () => (cb.checked ? chosen.add(k) : chosen.delete(k), load()));
-      return h('label', { class: 'chip' }, cb, `${label} ${stats.by_channel[k] ?? 0}`);
-    })), h('div', { class: 'filters' }, search), listEl);
+  const chip = (set, k, label) => {
+    const cb = h('input', { type: 'checkbox' });
+    cb.addEventListener('change', () => (cb.checked ? set.add(k) : set.delete(k), load()));
+    return h('label', { class: 'chip' }, cb, label);
+  };
+  const dq = stats.discovery || {};
+  const finding = dq.waiting_candidates || dq.read
+    ? h('p', { class: 'small muted' }, `We keep looking for more: ${fmt(stats.discovered)} added by reading the web`, stats.discovered_last_day ? ` (${fmt(stats.discovered_last_day)} in the last day)` : '', `, ${fmt(dq.read || 0)} sites read so far, ${fmt(dq.waiting_candidates || 0)} in line to be read.`)
+    : null;
+  return h('div', {}, pageHead('Destinations', `${fmt(stats.total)} launch sites and directories · ${fmt(stats.free)} free to list · ${fmt(stats.automated)} submit automatically`),
+    finding,
+    h('div', { class: 'filters' },
+      chip(flags, 'works', `Automatic ${fmt(stats.automated)}`), chip(flags, 'likely', `Automatic or likely ${fmt(stats.automated + stats.likely)}`),
+      chip(flags, 'free', `Free ${fmt(stats.free)}`), chip(flags, 'badge', `Free with badge ${fmt(stats.badge)}`), stats.discovered ? chip(flags, 'new', `Newly found ${fmt(stats.discovered)}`) : null),
+    h('div', { class: 'filters' }, CHANNELS.map(([k, label]) => chip(chosen, k, `${label} ${fmt(stats.by_channel[k] ?? 0)}`))),
+    h('div', { class: 'filters' }, search), listEl, moreEl);
 }
 
 // ── Settings ──

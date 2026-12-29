@@ -135,6 +135,9 @@ export function productContentHash(p: Product): string {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Builds (or rebuilds) a campaign plan. Re-planning invalidates any prior approval. */
+/** The most destinations one campaign plans over. */
+export const PLAN_MAX = 2000;
+
 export async function planCampaign(db: Db, actor: Actor, input: PlanInput, deps: PlanDeps, campaignId?: string): Promise<CampaignPlan> {
   const product = await requireProduct(db, actor.workspaceId, input.productId);
   const mode = input.mode ?? 'all';
@@ -146,11 +149,10 @@ export async function planCampaign(db: Db, actor: Actor, input: PlanInput, deps:
   const installed = new Set(deps.adapters.keys());
   const policy: AssistedPolicy = { channels: input.channels ?? DEFAULT_CHANNELS, includeUnknownPricing: !!input.includeUnknownPricing };
 
-  let destinations = await listDestinations(db, { limit: 100_000 });
-  if (input.destinations?.length) {
-    const want = new Set(input.destinations);
-    destinations = destinations.filter((d) => want.has(d.slug));
-  }
+  // The named destinations, or else the catalog's best: it holds far more than one campaign should open.
+  const destinations = input.destinations?.length
+    ? await listDestinations(db, { slugs: [...new Set(input.destinations)].slice(0, PLAN_MAX), limit: PLAN_MAX })
+    : await listDestinations(db, { limit: PLAN_MAX });
 
   const counts = { considered: 0, release_qualifying: 0, product_eligible: 0, account_ready: 0, not_duplicate: 0, executable: 0, auto: 0, assisted: 0, min_executable: min };
   const seenGroups = new Set<string>();

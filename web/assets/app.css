@@ -70,6 +70,7 @@ a.card-link:hover .card { border-color: var(--line-2); }
 .kit .actions input { max-width: 340px; }
 
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+.filters[hidden] { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-2); background: var(--card); padding: 6px 11px; border-radius: 99px; font-size: 13px; font-weight: 550; cursor: pointer; user-select: none; }
 .chip input { accent-color: var(--accent); margin: 0; }
 .chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
