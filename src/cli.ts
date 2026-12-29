@@ -623,12 +623,27 @@ async function runRemote(cmd: string, sub: string | undefined, arg: string | und
           // A list of URLs/domains from --file, a single argument, or stdin. Each one is read,
           // created, approved and launched with no human step — the mass-paste flow.
           const text = o.file ? readFileSync(String(o.file), 'utf8') : arg && arg !== '-' ? arg : readFileSync(0, 'utf8');
-          const urls = [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 100);
+          const urls = [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
           if (!urls.length) {
             log('Give URLs: --file <path>, one as an argument, or piped on stdin.');
             return EXIT.usage;
           }
-          return show(await remote('POST', '/products/batch', { urls, channels: o.channel, include_unknown_pricing: !!o['include-unknown-pricing'] }));
+          // One request per URL, as the web panel does. The whole list in one request outlasts
+          // any proxy timeout, and it used to be cut to the first 100 lines without a word.
+          const results: unknown[] = [];
+          for (const [i, u] of urls.entries()) {
+            let r: unknown;
+            try {
+              const res = (await remote('POST', '/products/batch', { urls: [u], channels: o.channel, include_unknown_pricing: !!o['include-unknown-pricing'] })) as { results?: unknown[] };
+              r = res.results?.[0] ?? { input: u, url: null, state: 'failed', error: 'no result' };
+            } catch (e) {
+              r = { input: u, url: null, state: 'failed', error: e instanceof Error ? e.message : String(e) };
+            }
+            results.push(r);
+            const s = r as { state?: string; error?: string };
+            log(`${i + 1}/${urls.length} ${u}: ${s.state}${s.error ? ` (${s.error})` : ''}`);
+          }
+          return show({ results });
         }
         return null;
       case 'catalog':

@@ -1,4 +1,4 @@
-import { all, one, run, type Db } from './db.js';
+import { all, one, run, type Db, type WriteStmt } from './db.js';
 import { assertTransition, type IntentState } from './state.js';
 import { nowIso, parseJson, redact, SubmitFleetError } from './util.js';
 
@@ -46,13 +46,33 @@ export function rowToIntent(r: Record<string, unknown>): Intent {
   };
 }
 
-export async function appendEvent(db: Db, intentId: string, kind: string, data: { from?: string; to?: string; fence?: number; [k: string]: unknown } = {}): Promise<void> {
+type EventData = { from?: string; to?: string; fence?: number; [k: string]: unknown };
+
+/** The column values of one intent_events row, in table order. Shared by every writer of that table. */
+function eventArgs(intentId: string, kind: string, data: EventData): unknown[] {
   const { from, to, fence, ...rest } = data;
+  return [intentId, nowIso(), kind, fence, from, to, JSON.stringify(redact(rest))];
+}
+
+export async function appendEvent(db: Db, intentId: string, kind: string, data: EventData = {}): Promise<void> {
   await run(
     db,
     'INSERT INTO intent_events (intent_id, at, kind, fence, from_state, to_state, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    intentId, nowIso(), kind, fence, from, to, JSON.stringify(redact(rest)),
+    ...eventArgs(intentId, kind, data),
   );
+}
+
+/**
+ * The same event as a statement for {@link runAll}, written only if the intent row exists.
+ * Inside one transaction that lets an intent that lost a dedupe race (its INSERT did
+ * nothing) leave no orphan event behind.
+ */
+export function eventStmtIfIntentExists(intentId: string, kind: string, data: EventData = {}): WriteStmt {
+  return {
+    sql: `INSERT INTO intent_events (intent_id, at, kind, fence, from_state, to_state, data_json)
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM intents WHERE id = ?)`,
+    args: [...eventArgs(intentId, kind, data), intentId],
+  };
 }
 
 export async function getIntent(db: Db, workspaceId: string, id: string): Promise<Intent> {

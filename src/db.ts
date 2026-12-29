@@ -68,3 +68,23 @@ export async function run(db: Db, sql: string, ...args: unknown[]): Promise<numb
   const r = await db.execute({ sql, args: clean(args) });
   return r.rowsAffected;
 }
+
+/** One write inside a {@link runAll} transaction. */
+export interface WriteStmt {
+  sql: string;
+  args: unknown[];
+}
+
+/**
+ * Runs several writes as ONE transaction: all of them land or none do, and the file is
+ * committed (and synced to disk) once instead of once per statement. A campaign's plan or
+ * launch is a few thousand rows; written one statement at a time each row is its own
+ * commit, and because the local libSQL client runs every statement synchronously that
+ * loop holds the whole server for as long as the disk takes. Returns each statement's
+ * rowsAffected, in order.
+ */
+export async function runAll(db: Db, stmts: WriteStmt[]): Promise<number[]> {
+  if (!stmts.length) return [];
+  const rs = await db.batch(stmts.map((s) => ({ sql: s.sql, args: clean(s.args) })), 'write');
+  return rs.map((r) => r.rowsAffected);
+}

@@ -388,7 +388,9 @@ function batchRow(url) {
       if (r.error) detail.append(document.createTextNode(` — ${r.error}`));
     } else if (r.error) detail.append(document.createTextNode(r.error));
   };
-  return { el, set };
+  // A note under a row that is still running, e.g. while it waits to try again.
+  const wait = (text) => detail.replaceChildren(document.createTextNode(text));
+  return { el, set, wait };
 }
 function massPastePanel() {
   const area = h('textarea', { rows: 8, placeholder: 'https://one-product.com\nanother-product.com\nthird.com/launch', class: 'token' });
@@ -397,7 +399,9 @@ function massPastePanel() {
   const summary = h('div', { class: 'small muted' });
   const listEl = h('div', { class: 'list' });
   const run = async () => {
-    const urls = [...new Set(area.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 100);
+    // Every line is launched. Each one is its own request, so the list has no upper limit
+    // here; it used to be cut to the first 100 without a word, and the rest never ran.
+    const urls = [...new Set(area.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
     if (!urls.length) return toast('Paste at least one URL or domain.');
     btn.disabled = true;
     area.disabled = true;
@@ -412,10 +416,16 @@ function massPastePanel() {
     // One URL, retried on a transient gateway/network error (HTTP 5xx or a dropped connection).
     // Re-running is idempotent: a URL that already launched comes back as "Already added", so a
     // retry after a 502 whose work did land is reported truthfully rather than as a failure.
-    const launchOne = async (u) => {
+    // The waits add up to about two minutes: a server that is restarting answers 502 at once,
+    // and three quick tries used to mark every row that came up during a restart as failed.
+    const RETRY_WAITS = [0, 2000, 5000, 10000, 20000, 30000, 45000];
+    const launchOne = async (u, row) => {
       let lastErr;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt) await new Promise((r) => setTimeout(r, 700 * attempt));
+      for (let attempt = 0; attempt < RETRY_WAITS.length; attempt++) {
+        if (attempt) {
+          row.wait(`server busy, trying again in ${Math.round(RETRY_WAITS[attempt] / 1000)}s (${attempt + 1}/${RETRY_WAITS.length})`);
+          await new Promise((r) => setTimeout(r, RETRY_WAITS[attempt]));
+        }
         try {
           const { results } = await post('/products/batch', { urls: [u], include_unknown_pricing: unknown.checked });
           return results[0] || { state: 'failed', error: 'no result' };
@@ -432,7 +442,7 @@ function massPastePanel() {
         const u = urls[i++];
         const row = rows.get(u);
         row.set('running');
-        const r = await launchOne(u);
+        const r = await launchOne(u, row);
         row.set(r.state, r);
         if (r.state === 'launched') launched++;
         else if (r.state === 'failed') failed++;
@@ -448,7 +458,7 @@ function massPastePanel() {
   };
   const form = h('form', { class: 'card stack' },
     h('div', { class: 'section-title' }, 'Add many at once'),
-    h('p', { class: 'muted' }, 'One URL or domain per line. Each one is read, created, approved and launched over the free directory and launch-site destinations that fit — no further clicks. Up to 100 at a time.'),
+    h('p', { class: 'muted' }, 'One URL or domain per line. Each one is read, created, approved and launched over the free directory and launch-site destinations that fit — no further clicks. Paste the whole list: every line runs, three at a time.'),
     area,
     h('label', { class: 'check' }, unknown, 'Also include directories whose price we have not verified'),
     h('div', { class: 'btn-row' }, btn, summary),
