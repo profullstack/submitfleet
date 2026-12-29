@@ -220,7 +220,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   });
   // Sign-up asks for the profile fields (the form has its own email box); sign-in never does.
   const signupFields = renderProfileFields({ fields: ['first_name', 'last_name', 'company_domain', 'job_title', 'linkedin_url'] });
-  app.get('/signup', (c) => html(c, page('auth.html').replace('{{PROFILE_FIELDS}}', signupFields)));
+  app.get('/signup', (c) => html(c, page('auth.html').replace('<title>SubmitFleet: sign in</title>', '<title>SubmitFleet: create your account</title>').replace('{{PROFILE_FIELDS}}', signupFields)));
   app.get('/login', (c) => html(c, page('auth.html').replace('{{PROFILE_FIELDS}}', '')));
   app.get('/auth/link', (c) => html(c, page('link.html')));
   app.get('/docs', async (c) => {

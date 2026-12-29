@@ -160,8 +160,17 @@ document.addEventListener('click', (e) => {
 window.addEventListener('popstate', render);
 
 // ── Overview ──
+/** One line about the plan on the overview: Pro and its price are not a secret kept in Settings. */
+function planLine(plan) {
+  if (!plan || !plan.billing || plan.admin || plan.pro_active) return null;
+  return h('div', { class: 'card' },
+    h('p', {}, h('span', { class: 'pill' }, 'Free'), ` ${plan.free_left} of ${plan.free_submissions} free prepared submissions left. `,
+      h('b', {}, `Pro is $${plan.price_usd} for ${plan.price_days} days`), ': we submit to directories for you. It does not renew by itself.'),
+    h('div', { class: 'btn-row' }, upgradeButton('Get Pro'), link('/app/settings#code', 'Have a code?')));
+}
+
 async function home() {
-  const [products, campaigns, queue] = await Promise.all([api('/products'), api('/campaigns'), api('/human-queue')]);
+  const [products, campaigns, queue, plan] = await Promise.all([api('/products'), api('/campaigns'), api('/human-queue'), api('/plan').catch(() => null)]);
   const welcome = new URLSearchParams(location.search).get('welcome');
   const root = h('div');
   if (welcome) {
@@ -177,6 +186,8 @@ async function home() {
         h('p', {}, 'Paste your product URL. SubmitFleet drafts the listing details from your page, you review them once, then pick where to launch.'),
         link('/app/products/new', 'Add a product', 'btn primary lg')),
     );
+    const firstLine = planLine(plan);
+    if (firstLine) root.append(firstLine);
     return root;
   }
   const waiting = queue.filter((q) => q.state === 'needs_human').length;
@@ -195,6 +206,8 @@ async function home() {
   if (campaigns.length) {
     root.append(h('div', { class: 'section-title' }, 'Recent campaigns'), campaignList(campaigns.slice(0, 8), statuses, products));
   }
+  const line = planLine(plan);
+  if (line) root.append(h('div', { class: 'section-title' }, 'Plan'), line);
   return root;
 }
 
