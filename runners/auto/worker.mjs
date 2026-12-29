@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Files Pro customers' submissions, one customer per rented c0mpute browser.
 //   node worker.mjs            forever: SF_WORKERS lanes (default 2; c0mpute allows 3 browsers at once)
+// SF_CAPTCHA_KEY: a c0mpute key for captcha-buster. With it a CAPTCHA on a form is solved; without it the run stops there.
 //   node worker.mjs --once     one submission, then stop
 // Environment: SUBMITFLEET_RUNNER_KEY, C0MPUTE_API_KEY (rents the browsers), SUBMITFLEET_URL;
 // SF_AI_KEY and SF_AI_URL when the model is asked on another key (our fleet key, which is not charged).
 import { createHmac } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ai } from './ai.mjs';
@@ -46,10 +47,29 @@ async function api(path, body) {
 }
 
 // Raised when the engine learns something new: what an older one could not finish is then tried once more.
-const ENGINE = 4;
+const ENGINE = 5;
 // One password per address and directory, worked out again each time: nothing to store, and the next product
 // of the same customer can sign in to the account the first one made.
 const passwordFor = (mailbox, host) => `${createHmac('sha256', process.env.SF_ACCOUNT_SECRET || KEY).update(`${mailbox}|${host}`).digest('base64url').slice(0, 16)}a7!Z`;
+
+/** A CAPTCHA solved by c0mpute's captcha-buster: the token to hand to the form, or null. */
+const captcha = process.env.SF_CAPTCHA_KEY ? async ({ kind, site_key, website_url }) => {
+  const r = await fetch('https://c0mpute.com/api/v1/tools/execute', { method: 'POST', headers: { authorization: `Bearer ${process.env.SF_CAPTCHA_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ tool: 'captcha-buster.solve', args: { kind, site_key, website_url } }), signal: AbortSignal.timeout(150_000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(`captcha-buster ${r.status}: ${j.error?.message ?? j.error ?? j.code ?? ''}`.slice(0, 160));
+  const find = (o, d = 0) => { if (!o || typeof o !== 'object' || d > 3) return null; for (const [k, v] of Object.entries(o)) { if (typeof v === 'string' && v.length > 20 && /token|solution|response|text/i.test(k)) return v; } for (const v of Object.values(o)) { const t = find(v, d + 1); if (t) return t; } return null; };
+  return find(j.result ?? j);
+} : null;
+
+// What a run that did not end in a confirmed submission was looking at: the next engine is written from these.
+const EVIDENCE = process.env.SF_EVIDENCE_FILE ?? join(homedir(), 'submitfleet-runner', 'auto-evidence.jsonl');
+const keep = (job, r) => {
+  if (!r.evidence) return;
+  try {
+    try { if (statSync(EVIDENCE).size > 40 << 20) writeFileSync(EVIDENCE, ''); } catch { /* not there yet */ }
+    appendFileSync(EVIDENCE, `${JSON.stringify({ at: new Date().toISOString(), directory: job.destination.name, submit_url: job.destination.submit_url, status: r.status, reason: r.reason, ...r.evidence })}\n`);
+  } catch { /* only costs the note */ }
+};
 
 /** The product's logo and a picture of its page, taken in the rented browser. Kept for its other directories. */
 const taken = new Map();
@@ -99,6 +119,7 @@ async function work(job, rental, lane, onAct) {
     about: `${facts.name}: ${facts.tagline ?? facts.short_description ?? ''} `.slice(0, 300) + ` Categories: ${facts.categories ?? ''}${facts['fact.pricing_model'] ? ` Pricing: ${facts['fact.pricing_model']}` : ''}`,
     ask: ai({ key: process.env.SF_AI_KEY || C0, base: process.env.SF_AI_URL || undefined, log: (m) => log(lane, `  model ${m}`) }),
     mail: box.for(job.mailbox),
+    captcha,
     account: { email: job.mailbox, username: job.account?.username ?? local.slice(0, 15), password: passwordFor(job.mailbox, new URL(job.destination.submit_url).hostname.replace(/^www\./, '')), known },
     recipe: job.recipe,
     log: (m) => log(lane, `  ${m}`),
@@ -111,11 +132,13 @@ const closing = [];
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { await Promise.allSettled(closing.map((f) => f())); process.exit(0); });
 
 async function lane(name) {
-  let rental = null, owner = null, open = null;
+  let rental = null, owner = null, open = null, touched = false;
   const drop = async () => { if (rental) await clouds.stop(rental.id).then(() => { held.delete(rental.id); note(); }).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
   closing.push(async () => {
     // The form may be on its way, so it is not tried again; but the customer's next one need not wait for a timeout.
-    if (open) await api(`/runs/${open}/finish`, { status: 'unconfirmed', reason: 'interrupted' }).catch(() => {});
+    // Nothing was sent yet: free to be tried again.
+    if (open && !touched) await api(`/runs/${open}/release`).catch(() => {});
+    else if (open) await api(`/runs/${open}/finish`, { status: 'unconfirmed', reason: 'interrupted' }).catch(() => {});
     await drop();
   });
   for (;;) {
@@ -136,10 +159,11 @@ async function lane(name) {
       }
       if (rental.view) await api(`/runs/${job.run_id}/watch`, { view_url: rental.view }).catch((e) => log(name, e.message));
       open = job.run_id;
+      touched = false;
       log(name, `-> ${job.destination.name} (${job.destination.submit_url})`);
       let r, acted = false;
       try {
-        r = await Promise.race([work(job, rental, name, () => (acted = true)), sleep(15 * 60_000).then(() => ({ status: 'unconfirmed', reason: 'took too long' }))]);
+        r = await Promise.race([work(job, rental, name, () => (acted = touched = true)), sleep(15 * 60_000).then(() => ({ status: acted ? 'unconfirmed' : 'needs_human', reason: 'took too long' }))]);
       } catch (e) {
         r = { status: 'failed', reason: /net::|navigat|did not answer/i.test(e.message) ? 'the site did not load' : `browser trouble: ${e.message}`.slice(0, 200) };
         // Something was sent before it broke: it may have arrived, so it is not tried again.
@@ -159,6 +183,7 @@ async function lane(name) {
         }
       }
       log(name, `   ${r.status}: ${r.confirmation ?? r.reason ?? ''}`);
+      keep(job, r);
       await api(`/runs/${job.run_id}/finish`, { status: r.status, reason: r.reason, listing_url: r.listing_url, confirmation: r.confirmation, outlook: r.outlook, recipe: r.status === 'submitted' ? r.recipe : null, account: r.usedAccount ? { email: job.mailbox, username: job.mailbox.split('@')[0].replace(/\W/g, '').slice(0, 15) } : null });
       open = null;
     } catch (e) {
@@ -182,7 +207,7 @@ async function forward() {
   }
 }
 
-const lanes = once ? 1 : Math.max(1, Math.min(3, Number(process.env.SF_WORKERS ?? 2)));
+const lanes = once ? 1 : Math.max(1, Math.min(6, Number(process.env.SF_WORKERS ?? 2)));
 if (!once) void forward();
 await Promise.all(Array.from({ length: lanes }, (_, i) => lane(`auto${i + 1}`)));
 if (once) process.exit(0);

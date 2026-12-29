@@ -60,7 +60,8 @@ function makeDriver(send) {
   return {
     goto: (url) => run(['goto', url]),
     eval: async (js) => { const v = await run(['eval', js]); return typeof v === 'string' ? JSON.parse(v) : v; },
-    fill: (n, value) => run(['fill', sel(n), value]),
+    // Text that starts with a dash would be read as an option of the command.
+    fill: (n, value) => run(String(value).startsWith('-') ? ['fill', sel(n), '--', value] : ['fill', sel(n), value]),
     select: (n, value) => run(['select', sel(n), value]),
     check: (n) => run(['check', sel(n)]),
     click: (n) => run(['click', sel(n)], false).catch((e) => {
