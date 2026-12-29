@@ -1,8 +1,8 @@
 {
-  "source": "https://stencilpad.com/ (launch directories footer strip)",
+  "source": "https://stencilpad.com/ (launch directories footer strip); 3 added 2026-12-29 from the https://aiphototools.top/ footer",
   "license": "facts-only",
   "synced_on": "2026-12-25",
-  "count": 442,
+  "count": 445,
   "destinations": [
     {
       "slug": "peerbear-io",
@@ -4862,6 +4862,39 @@
       "website_url": "https://saashunt.site/",
       "submission_url": "https://saashunt.site/projects/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=saashunt.site&sz=64",
+      "pricing": "unknown",
+      "pricing_note": null,
+      "categories": []
+    },
+    {
+      "slug": "aiketra-com",
+      "name": "AIKetra",
+      "type": "directory",
+      "website_url": "https://www.aiketra.com/",
+      "submission_url": "https://www.aiketra.com/submit-tool.html",
+      "logo_url": "https://www.google.com/s2/favicons?domain=aiketra.com&sz=64",
+      "pricing": "unknown",
+      "pricing_note": null,
+      "categories": []
+    },
+    {
+      "slug": "showmebest-ai",
+      "name": "ShowMeBest.ai",
+      "type": "directory",
+      "website_url": "https://showmebest.ai/",
+      "submission_url": "https://showmebest.ai/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=showmebest.ai&sz=64",
+      "pricing": "unknown",
+      "pricing_note": null,
+      "categories": []
+    },
+    {
+      "slug": "saasrow-pwa-pit-world",
+      "name": "SaaSRow",
+      "type": "directory",
+      "website_url": "https://saasrow.pwa.pit.world/",
+      "submission_url": "https://saasrow.pwa.pit.world/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=saasrow.pwa.pit.world&sz=64",
       "pricing": "unknown",
       "pricing_note": null,
       "categories": []
