@@ -1,9 +1,9 @@
 import type { Adapter } from './adapters/types.js';
 import { createBudget } from './budgets.js';
 import { assistedBlockers, DEFAULT_CHANNELS, listDestinations, qualify, RELEASE_MINIMUM, type AssistedPolicy, type Destination } from './catalog.js';
-import { all, one, run, type Db } from './db.js';
+import { all, one, run, runAll, type Db, type WriteStmt } from './db.js';
 import { requireProduct, type Product } from './products.js';
-import { appendEvent } from './ledger.js';
+import { appendEvent, eventStmtIfIntentExists } from './ledger.js';
 import { relevance } from './relevance.js';
 import { hashValue, newId, nowIso, parseJson, sha256, SubmitFleetError } from './util.js';
 import { requireOwner, usableAccount, type Actor } from './workspaces.js';
@@ -225,34 +225,40 @@ export async function planCampaign(db: Db, actor: Actor, input: PlanInput, deps:
   const ts = nowIso();
   const id = campaignId ?? newId('cmp');
   const channelsJson = JSON.stringify(policy.channels);
+  const writes: WriteStmt[] = [];
   if (campaignId) {
     const c = await getCampaign(db, actor.workspaceId, campaignId);
     if (!['draft', 'coverage_insufficient', 'awaiting_approval', 'approved'].includes(c.status)) {
       throw new SubmitFleetError('campaign_not_replannable', `campaign is ${c.status}`);
     }
-    await run(db, "UPDATE approvals SET status = 'invalidated', reason = 'replanned', decided_at = ? WHERE campaign_id = ? AND status IN ('pending', 'granted')", ts, id);
-    await run(db, 'DELETE FROM campaign_targets WHERE campaign_id = ?', id);
-    await run(
-      db,
-      'UPDATE campaigns SET status = ?, min_executable = ?, release_scope = ?, spend_limit_cents = ?, earliest_date = ?, latest_date = ?, executable_count = ?, mode = ?, channels_json = ?, include_unknown_pricing = ?, updated_at = ? WHERE id = ?',
-      status, min, releaseScope, input.spendLimitCents ?? 0, input.earliestDate, input.latestDate, counts.executable, mode, channelsJson, policy.includeUnknownPricing ? 1 : 0, ts, id,
+    writes.push(
+      { sql: "UPDATE approvals SET status = 'invalidated', reason = 'replanned', decided_at = ? WHERE campaign_id = ? AND status IN ('pending', 'granted')", args: [ts, id] },
+      { sql: 'DELETE FROM campaign_targets WHERE campaign_id = ?', args: [id] },
+      {
+        sql: 'UPDATE campaigns SET status = ?, min_executable = ?, release_scope = ?, spend_limit_cents = ?, earliest_date = ?, latest_date = ?, executable_count = ?, mode = ?, channels_json = ?, include_unknown_pricing = ?, updated_at = ? WHERE id = ?',
+        args: [status, min, releaseScope, input.spendLimitCents ?? 0, input.earliestDate, input.latestDate, counts.executable, mode, channelsJson, policy.includeUnknownPricing ? 1 : 0, ts, id],
+      },
     );
   } else {
-    await run(
-      db,
-      `INSERT INTO campaigns (id, workspace_id, product_id, status, min_executable, release_scope, policy_json, spend_limit_cents, earliest_date, latest_date, executable_count, mode, channels_json, include_unknown_pricing, created_by, created_at, updated_at)
+    writes.push({
+      sql: `INSERT INTO campaigns (id, workspace_id, product_id, status, min_executable, release_scope, policy_json, spend_limit_cents, earliest_date, latest_date, executable_count, mode, channels_json, include_unknown_pricing, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, actor.workspaceId, product.id, status, min, releaseScope, JSON.stringify(DEFAULT_POLICY), input.spendLimitCents ?? 0,
-      input.earliestDate, input.latestDate, counts.executable, mode, channelsJson, policy.includeUnknownPricing ? 1 : 0, actor.id, ts, ts,
-    );
+      args: [
+        id, actor.workspaceId, product.id, status, min, releaseScope, JSON.stringify(DEFAULT_POLICY), input.spendLimitCents ?? 0,
+        input.earliestDate, input.latestDate, counts.executable, mode, channelsJson, policy.includeUnknownPricing ? 1 : 0, actor.id, ts, ts,
+      ],
+    });
   }
   for (const t of targets) {
-    await run(
-      db,
-      'INSERT INTO campaign_targets (id, campaign_id, destination_id, account_id, executable, blockers_json, payload_json, payload_hash, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      newId('tgt'), id, t.destination_id, t.account_id, t.executable ? 1 : 0, JSON.stringify(t.blockers), t.payload ? JSON.stringify(t.payload) : null, t.payload_hash, t.mode,
-    );
+    writes.push({
+      sql: 'INSERT INTO campaign_targets (id, campaign_id, destination_id, account_id, executable, blockers_json, payload_json, payload_hash, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      args: [newId('tgt'), id, t.destination_id, t.account_id, t.executable ? 1 : 0, JSON.stringify(t.blockers), t.payload ? JSON.stringify(t.payload) : null, t.payload_hash, t.mode],
+    });
   }
+  // The campaign row and every target land together or not at all. A plan is several
+  // hundred rows; one statement at a time each was its own commit, which held the server
+  // for seconds on a busy disk and left a half-written campaign behind if it was cut short.
+  await runAll(db, writes);
   return {
     campaign: await getCampaign(db, actor.workspaceId, id),
     counts,
@@ -376,32 +382,49 @@ export async function runCampaign(db: Db, actor: Actor, campaignId: string): Pro
   }
   const product = await requireProduct(db, actor.workspaceId, c.product_id);
   const rows = (await targetRows(db, campaignId)).filter((t) => Number(t.executable) === 1);
+  await createBudget(db, actor.workspaceId, campaignId, c.spend_limit_cents);
+  const groups = new Map(
+    (
+      await all<{ id: string; listing_group: string }>(
+        db,
+        'SELECT d.id, d.listing_group FROM campaign_targets t JOIN destinations d ON d.id = t.destination_id WHERE t.campaign_id = ?',
+        campaignId,
+      )
+    ).map((d) => [String(d.id), String(d.listing_group)]),
+  );
+  // Every intent, its first event and the campaign's move to 'running' are one transaction:
+  // one commit instead of two per destination, and a launch that is cut short leaves the
+  // campaign 'approved' with nothing queued (run it again) rather than half queued.
+  // Intents are still persisted before any external action is attempted.
+  const writes: WriteStmt[] = [];
+  for (const t of rows) {
+    const key = dedupeKey(actor.workspaceId, product, { listing_group: groups.get(String(t.destination_id))! } as Destination, c.release_scope);
+    const id = newId('int');
+    // Assisted work waits for the owner; workers only ever claim 'queued'.
+    const state = t.mode === 'assisted' ? 'needs_human' : 'queued';
+    writes.push(
+      {
+        // A destination this product is already active on (same dedupe key) inserts nothing
+        // and is reported as a duplicate, exactly as the UNIQUE failure used to be.
+        sql: `INSERT INTO intents (id, workspace_id, campaign_id, product_id, destination_id, account_id, approval_id, dedupe_key, state, reason_code, mode, payload_json, payload_hash, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        args: [
+          id, actor.workspaceId, campaignId, product.id, t.destination_id, t.account_id, approval.id, key,
+          state, t.mode === 'assisted' ? 'assisted' : null, t.mode ?? 'auto',
+          t.payload_json, t.payload_hash, ts, ts,
+        ],
+      },
+      eventStmtIfIntentExists(id, t.mode === 'assisted' ? 'assisted_ready' : 'queued', { to: state }),
+    );
+  }
+  writes.push({ sql: "UPDATE campaigns SET status = 'running', updated_at = ? WHERE id = ?", args: [ts, campaignId] });
+  const affected = await runAll(db, writes);
   const duplicates: string[] = [];
   let queued = 0;
-  await createBudget(db, actor.workspaceId, campaignId, c.spend_limit_cents);
-  for (const t of rows) {
-    const d = (await one<Record<string, unknown>>(db, 'SELECT listing_group FROM destinations WHERE id = ?', t.destination_id))!;
-    const key = dedupeKey(actor.workspaceId, product, { listing_group: String(d.listing_group) } as Destination, c.release_scope);
-    const id = newId('int');
-    try {
-      // Intent is persisted before any external action is attempted.
-      await run(
-        db,
-        `INSERT INTO intents (id, workspace_id, campaign_id, product_id, destination_id, account_id, approval_id, dedupe_key, state, reason_code, mode, payload_json, payload_hash, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id, actor.workspaceId, campaignId, product.id, t.destination_id, t.account_id, approval.id, key,
-        // Assisted work waits for the owner; workers only ever claim 'queued'.
-        t.mode === 'assisted' ? 'needs_human' : 'queued', t.mode === 'assisted' ? 'assisted' : null, t.mode ?? 'auto',
-        t.payload_json, t.payload_hash, ts, ts,
-      );
-      await appendEvent(db, id, t.mode === 'assisted' ? 'assisted_ready' : 'queued', { to: t.mode === 'assisted' ? 'needs_human' : 'queued' });
-      queued++;
-    } catch (e) {
-      if (String(e).includes('UNIQUE')) duplicates.push(t.slug);
-      else throw e;
-    }
-  }
-  await run(db, "UPDATE campaigns SET status = 'running', updated_at = ? WHERE id = ?", ts, campaignId);
+  rows.forEach((t, i) => {
+    if (affected[i * 2]) queued++;
+    else duplicates.push(t.slug);
+  });
   return { queued, duplicates };
 }
 

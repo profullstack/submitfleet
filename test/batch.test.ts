@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { all } from '../src/db.js';
 import { normalizeLaunchUrl } from '../src/service.js';
-import { fakeAdapter, harness, seedDestinations, type Harness } from './helpers.js';
+import { approvedProduct, fakeAdapter, harness, seedDestinations, type Harness } from './helpers.js';
 
 // A public IP literal: the fetch guard accepts it without a DNS lookup, so these tests stay offline.
 const PUB_IP = '93.184.216.34';
@@ -97,6 +97,106 @@ describe('mass paste: productBatchLaunch', () => {
     h = await harness();
     await seedDestinations(h.fleet, h.owner, 1, () => ({ channel: 'directory' }));
     await expect(h.fleet.productBatchLaunch(h.agent, { urls: ['https://acme.example/'] })).rejects.toMatchObject({ code: 'owner_required' });
+  });
+});
+
+// One launch is several hundred rows. Written one statement at a time, each row was its own
+// commit; the local libSQL client is synchronous, so on a busy disk a launch held the whole
+// server for 10 to 25 seconds, the health check timed out, the container was restarted in the
+// middle of a paste, and the campaigns it was writing were left half-made.
+describe('mass paste: a launch is written as whole transactions', () => {
+  const ROW_INSERT = /INSERT INTO (campaign_targets|intents|intent_events)\b/;
+
+  it('writes targets, intents and events in batches, never one commit per row', async () => {
+    h = await harness([fakeAdapter()]);
+    await seedDestinations(h.fleet, h.owner, 30, () => ({ channel: 'directory' }));
+    const db = h.fleet.db;
+    const execute = db.execute.bind(db);
+    const batch = db.batch.bind(db);
+    let singleRowWrites = 0;
+    let batchedRowWrites = 0;
+    db.execute = ((stmt: unknown, ...rest: unknown[]) => {
+      const sql = typeof stmt === 'string' ? stmt : (stmt as { sql: string }).sql;
+      if (ROW_INSERT.test(sql)) singleRowWrites++;
+      return (execute as (...a: unknown[]) => unknown)(stmt, ...rest);
+    }) as typeof db.execute;
+    db.batch = ((stmts: unknown[], ...rest: unknown[]) => {
+      batchedRowWrites += stmts.filter((x) => ROW_INSERT.test(typeof x === 'string' ? x : (x as { sql: string }).sql)).length;
+      return (batch as (...a: unknown[]) => unknown)(stmts, ...rest);
+    }) as typeof db.batch;
+
+    const out = await h.fleet.productBatchLaunch(h.owner, { urls: ['https://acme.example/'] });
+
+    expect(out[0]!.state).toBe('launched');
+    expect(out[0]!.queued).toBe(30);
+    expect(singleRowWrites).toBe(0);
+    // 30 targets, then 30 intents each with its first event.
+    expect(batchedRowWrites).toBe(90);
+    expect(await all(db, 'SELECT id FROM intents')).toHaveLength(30);
+    expect(await all(db, 'SELECT intent_id FROM intent_events')).toHaveLength(30);
+  });
+
+  it('a launch that dies part-way queues nothing, and running it again queues everything', async () => {
+    h = await harness([fakeAdapter()]);
+    await seedDestinations(h.fleet, h.owner, 5, () => ({ channel: 'directory' }));
+    const p = await approvedProduct(h.fleet, h.owner);
+    const plan = await h.fleet.campaignPlan(h.agent, { productId: p.id, minExecutableDestinations: 1 });
+    await h.fleet.approvalRequest(h.agent, plan.campaign.id);
+    await h.fleet.approvalGrant(h.owner, plan.campaign.id);
+
+    // Fail the launch for real, after its rows were written: a statement that cannot run is
+    // appended to the same transaction, so the database itself has to undo the rows before it.
+    const db = h.fleet.db;
+    const batch = db.batch.bind(db);
+    db.batch = ((stmts: unknown[], ...rest: unknown[]) =>
+      (batch as (...a: unknown[]) => unknown)(
+        stmts.some((x) => /INSERT INTO intents\b/.test((x as { sql: string }).sql)) ? [...stmts, 'INSERT INTO no_such_table VALUES (1)'] : stmts,
+        ...rest,
+      )) as typeof db.batch;
+    await expect(h.fleet.campaignRun(h.owner, plan.campaign.id)).rejects.toThrow();
+    expect(await all(db, 'SELECT id FROM intents')).toHaveLength(0);
+    expect(await all(db, 'SELECT intent_id FROM intent_events')).toHaveLength(0);
+    expect((await all<{ status: string }>(db, 'SELECT status FROM campaigns WHERE id = ?', plan.campaign.id))[0]!.status).toBe('approved');
+
+    db.batch = batch as typeof db.batch;
+    const run = await h.fleet.campaignRun(h.owner, plan.campaign.id);
+    expect(run.queued).toBe(5);
+    expect((await all<{ status: string }>(db, 'SELECT status FROM campaigns WHERE id = ?', plan.campaign.id))[0]!.status).toBe('running');
+  });
+
+  it('a plan that dies part-way leaves no campaign behind', async () => {
+    h = await harness([fakeAdapter()]);
+    await seedDestinations(h.fleet, h.owner, 5, () => ({ channel: 'directory' }));
+    const p = await approvedProduct(h.fleet, h.owner);
+    const db = h.fleet.db;
+    const batch = db.batch.bind(db);
+    db.batch = ((stmts: unknown[], ...rest: unknown[]) =>
+      (batch as (...a: unknown[]) => unknown)(
+        stmts.some((x) => /INSERT INTO campaign_targets\b/.test((x as { sql: string }).sql)) ? [...stmts, 'INSERT INTO no_such_table VALUES (1)'] : stmts,
+        ...rest,
+      )) as typeof db.batch;
+    await expect(h.fleet.campaignPlan(h.agent, { productId: p.id, minExecutableDestinations: 1 })).rejects.toThrow();
+    expect(await all(db, 'SELECT id FROM campaigns')).toHaveLength(0);
+    expect(await all(db, 'SELECT id FROM campaign_targets')).toHaveLength(0);
+  });
+
+  it('a destination the product is already queued on is reported as a duplicate and leaves no stray event', async () => {
+    h = await harness([fakeAdapter()]);
+    await seedDestinations(h.fleet, h.owner, 3, () => ({ channel: 'directory' }));
+    const p = await approvedProduct(h.fleet, h.owner);
+    // Two campaigns planned before either runs, so both believe all three destinations are open.
+    const a = await h.fleet.campaignPlan(h.agent, { productId: p.id, minExecutableDestinations: 1 });
+    const b = await h.fleet.campaignPlan(h.agent, { productId: p.id, minExecutableDestinations: 1 });
+    for (const c of [a, b]) {
+      await h.fleet.approvalRequest(h.agent, c.campaign.id);
+      await h.fleet.approvalGrant(h.owner, c.campaign.id);
+    }
+    expect((await h.fleet.campaignRun(h.owner, a.campaign.id)).queued).toBe(3);
+    const second = await h.fleet.campaignRun(h.owner, b.campaign.id);
+    expect(second.queued).toBe(0);
+    expect(second.duplicates.sort()).toEqual(['dest-0', 'dest-1', 'dest-2']);
+    expect(await all(h.fleet.db, 'SELECT id FROM intents')).toHaveLength(3);
+    expect(await all(h.fleet.db, 'SELECT intent_id FROM intent_events')).toHaveLength(3);
   });
 });
 
