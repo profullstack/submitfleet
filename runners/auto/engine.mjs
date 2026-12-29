@@ -1,6 +1,6 @@
 // Files one product on one directory: read the page, fill what is asked from the approved facts, send
 // it, and believe only what the directory then says. Every way it can end is a status and a reason.
-import { authLink, complaints, confirmation, factFor, freeWay, HEARD, heard, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, stopped, submitButton, WATCH, wayIn } from './page.mjs';
+import { already, ANSWER, authLink, CAPTCHA, complaints, confirmation, emailWay, factFor, freeWay, guesses, HEARD, heard, isPaidButton, kind, mainFields, OPTIONS, ownPage, READ, stopped, submitButton, WATCH, wayIn } from './page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keyOf = (f) => `${f.type}|${(f.label || f.hint || f.name).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)}`;
@@ -20,8 +20,11 @@ export async function submit(o) {
   const learned = { ...(o.recipe?.map ?? {}) };
   const seen = new Set();
   const host = new URL(o.url).hostname.replace(/^www\./, '');
-  const end = (status, reason, extra = {}) => ({ status, reason, recipe: Object.keys(learned).length ? { v: 1, map: learned } : null, usedAccount, ...extra });
-  let signedIn = false, imported = 0, usedAccount = account.known, sent = 0, mailChecks = 0;
+  // What the page looked like when it ended, for whoever improves the engine next. Nothing of the customer's but the product name.
+  let last = null, lastHeard = null;
+  const end = (status, reason, extra = {}) => ({ status, reason, recipe: Object.keys(learned).length ? { v: 1, map: learned } : null, usedAccount, ...extra,
+    evidence: status === 'submitted' ? null : { url: last?.url, title: last?.title?.slice(0, 120), kind: last ? kind(last) : null, text: last?.text?.slice(0, 700), fields: last?.fields?.slice(0, 14).map((f) => `${f.type}:${(f.label || f.hint || f.name).slice(0, 40)}${f.required ? '*' : ''}`), buttons: last?.buttons?.filter((x) => !x.link).slice(0, 14).map((x) => `${x.text.slice(0, 30)}${x.off ? ' (off)' : ''}`), links: last?.buttons?.filter((x) => x.link).slice(0, 14).map((x) => x.text.slice(0, 30)), said: lastHeard?.said?.slice(-6), net: lastHeard?.net?.slice(-6).map((n) => `${n.status} ${n.host}${n.path ?? ''} ${String(n.body).slice(0, 120)}`) } });
+  let signedIn = false, imported = 0, usedAccount = account.known, sent = 0, mailChecks = 0, solved = 0, guessed = false;
   // The address is this customer's own at in.submitfleet.com, so an account under it is one we made.
   const auth = { signup: 0, login: 0, email: 0, reset: '', mine: account.known, exists: false, steps: 0, why: '' };
   const tried = new Set(), usedMail = new Set();
@@ -30,7 +33,28 @@ export async function submit(o) {
     let p = await b.eval(READ);
     // A page still drawing itself has nothing to act on yet.
     for (let i = 0; i < 4 && !p.fields.length && p.buttons.length < 3 && p.text.length < 400; i++) { await sleep(settle); p = await b.eval(READ); }
+    last = p;
     return p;
+  };
+
+  /** The page shows a CAPTCHA: have it solved and hand the answer to the form. False when there is no solver, or it could not. */
+  const pass = async (p) => {
+    if (!o.captcha || solved >= 3) return false;
+    try {
+      const c = await b.eval(CAPTCHA);
+      if (!c) { log('captcha: could not tell which one'); return false; }
+      solved++;
+      const token = await o.captcha({ ...c, website_url: p.url });
+      if (!token) { log(`captcha: ${c.kind} was not solved`); return false; }
+      const got = await b.eval(ANSWER(token));
+      log(`captcha: ${c.kind} solved, given to ${got.fields} field(s) and ${got.calls} callback(s)`);
+      await sleep(settle / 2);
+      return got.fields + got.calls > 0;
+    } catch (e) {
+      if (e.name === 'BrowserGone' || e.constructor.name === 'BrowserGone') throw e;
+      log(`captcha: ${e.message}`);
+      return false;
+    }
   };
 
   // In pieces: the browser takes a command of at most 100,000 characters.
@@ -89,12 +113,21 @@ export async function submit(o) {
           filled.push(f.n);
           continue;
         }
-        if (a.option) await b.select(f.n, a.option);
+        // A page that redraws itself while it is filled loses our marks: find the field again by its words.
+        const again = async (act) => {
+          try { return await act(f.n); } catch (e) {
+            if (!/nothing matches/i.test(e.message)) throw e;
+            const same = (await b.eval(READ)).fields.find((x) => keyOf(x) === keyOf(f));
+            if (!same) throw e;
+            return act(same.n);
+          }
+        };
+        if (a.option) await again((n) => b.select(n, a.option));
         else {
           let v = values[a.fact];
           if (f.max && v.length > f.max) v = f.max < 40 && !/name/.test(a.fact) ? '' : cut(v, f.max);
           if (!v) { if (f.required) missing.push(f.label || f.name); continue; }
-          await b.fill(f.n, v);
+          await again((n) => b.fill(n, v));
         }
         filled.push(f.n);
         if (!String(a.fact ?? '').startsWith('account.')) learned[keyOf(f)] = a;
@@ -106,7 +139,7 @@ export async function submit(o) {
     }
     // Boxes: the free plan, and agreements the form will not go without. Never a newsletter.
     for (const f of p.fields.filter((x) => x.type === 'radio' && !x.value)) if (/free|\$0\b|basic/i.test(`${f.label} ${f.option}`) && !/\$[1-9]/.test(f.label)) await b.check(f.n).catch(() => {});
-    for (const f of p.fields.filter((x) => x.type === 'checkbox' && !x.value)) if (/agree|accept|terms|policy|guideline|confirm|i am (the|an|authorized)|own(er)? of/i.test(f.label) && !/newsletter|marketing|updates|offers|promot/i.test(f.label)) await b.check(f.n).catch(() => {});
+    for (const f of p.fields.filter((x) => x.type === 'checkbox' && !x.value)) if (/agree|accept|terms|policy|guideline|confirm|i am (the|an|authorized)|own(er)? of|i have read|conditions|rules/i.test(f.label) && !/newsletter|marketing|updates|offers|promot/i.test(f.label)) await (f.custom ? b.click(f.n) : b.check(f.n)).catch(() => {});
     // Many forms only enable their button once they are filled in, so it is looked for now.
     let now = await b.eval(READ);
     const keys = new Set(filled.map((n) => keyOf(p.fields.find((f) => f.n === n))));
@@ -155,6 +188,12 @@ export async function submit(o) {
           return true;
         }
       }
+      // Halfway through the wait, ask for it once more where the page offers to.
+      if (i === 6) {
+        const p = await read();
+        const more = p.buttons.find((x) => !x.off && /^(re-?send|send (it )?again|didn.?t (get|receive))/i.test(x.text) && !seen.has(`${p.url}|${x.text}`));
+        if (more) { log(`asking again: ${more.text}`); await click(more, p).catch(() => {}); }
+      }
       await sleep(settle * 4);
     }
     return false;
@@ -188,11 +227,16 @@ export async function submit(o) {
       return end('needs_human', 'the site asks to prove a person is there', { outlook: 'captcha' });
     }
     if (k === 'blocked') return end('failed', 'the site refused our browser', { outlook: 'blocked' });
-    if (k === 'sso') return end('needs_human', 'only signs in with Google, GitHub or similar', { outlook: 'sso' });
+    if (k === 'sso') {
+      // Many offer an address and a password behind one more button, or on the page the other link leads to.
+      const by = emailWay(p, tried) ?? authLink(p, 'signup', tried) ?? authLink(p, 'login', tried);
+      if (by && auth.steps++ < 9) { tried.add(`email|${p.url}|${by.text}`); tried.add(`signup|${p.url}|${by.text}`); tried.add(`login|${p.url}|${by.text}`); log(`past the sign-in buttons: ${by.text}`); await click(by, p); continue; }
+      return end('needs_human', 'only signs in with Google, GitHub or similar', { outlook: 'sso' });
+    }
 
     if (k === 'signup' || k === 'login' || k === 'email_login' || k === 'code') {
       signedIn = false;
-      if (p.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
+      if (p.captcha && !o.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
       const stuck = () => end('needs_human', auth.exists ? 'an account with this address already exists there' : `could not finish signing in${auth.why ? `: ${auth.why}` : ''}`.slice(0, 280), { outlook: 'unclear' });
       if (++auth.steps > 9 || mailChecks > 4) return stuck();
       const since = Date.now() - 5000;
@@ -224,10 +268,14 @@ export async function submit(o) {
           return end('needs_human', missing.length ? `sign-up asks for: ${missing.slice(0, 3).join(', ')}` : 'could not fill the sign-up form', { outlook: 'unclear' });
         }
         if (o.dry) return stop(k, p, filled, go);
+        // Solved last, so the answer is fresh when the form goes.
+        if (p.captcha && !(await pass(p))) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
         await b.eval(WATCH).catch(() => {});
         await click(go, p);
         if (setting) { auth.reset = 'done'; auth.login = 0; } else if (asking) auth.reset = 'mailed'; else auth[k === 'email_login' ? 'email' : k]++;
-        const q = await read(), h = heard(await hear(), host);
+        const q = await read(), h = heard(lastHeard = await hear(), host);
+        // One that only shows up once the button is pressed: next time round it is solved first.
+        if (q.captcha && !p.captcha && o.captcha && solved < 3) { auth[k === 'email_login' ? 'email' : k] = Math.max(0, auth[k === 'email_login' ? 'email' : k] - 1); continue; }
         if (q.captcha) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
         const why = [...complaints(p, q), ...(h.refused ? [h.refused] : [])];
         if (/captcha|turnstile|are you (a )?(human|robot)/i.test(why.join(' '))) return end('needs_human', 'CAPTCHA on sign-up', { outlook: 'captcha' });
@@ -249,7 +297,7 @@ export async function submit(o) {
     }
 
     if (k === 'product_form') {
-      if (p.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
+      if (p.captcha && !o.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
       const { filled, missing, go, now: before } = await fill(p);
       if (missing.length) return end('needs_human', `the form asks for: ${missing.slice(0, 4).join(', ')}`);
       if (!go) return end(p.buttons.some((x) => isPaidButton(x.text)) ? 'skipped' : 'needs_human', p.buttons.some((x) => isPaidButton(x.text)) ? 'only paid listings' : 'no way to send the form', { outlook: p.buttons.some((x) => isPaidButton(x.text)) ? 'paid' : 'unclear' });
@@ -266,19 +314,30 @@ export async function submit(o) {
         continue;
       }
       if (++sent > 4) return end('unconfirmed', 'the form kept asking for more');
+      if (p.captcha && !(await pass(p))) { sent--; return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' }); }
       const since = Date.now() - 5000;
       await send(go, p);
       let q = await read(), h = await hear(), word = heard(h, host);
-      for (let i = 0; i < 6 && !confirmation(before, q) && q.url === p.url && !complaints(before, q).length && !word.said && !word.refused; i++) { await sleep(settle); q = await read(); h = await hear(); word = heard(h, host); }
+      // Once its server has answered, the words usually follow within a moment: two more looks, not six.
+      for (let i = 0, took = 0; i < 6 && took < 2 && !confirmation(before, q) && q.url === p.url && !complaints(before, q).length && !word.said && !word.refused; i++) { await sleep(settle); q = await read(); h = await hear(); word = heard(h, host); if (word.took) took++; }
+      lastHeard = h;
       lastForm = before;
       const own = await made(before, q);
       if (own) return own;
       const said = confirmation(before, q) ?? word.said;
       if (said && !/check your (e-?mail|inbox)/i.test(q.text.replace(before.text, ''))) return end('submitted', null, { confirmation: said, listing_url: q.url !== p.url ? q.url : null, outlook: 'works' });
       if (said) { await verify(since); return end('submitted', null, { confirmation: said, listing_url: null, outlook: 'works' }); }
+      // The directory already has the product: an earlier try did arrive, or someone listed it before us.
+      const has_ = already(before, q, `${(h.said ?? []).join('\n')}\n${word.refused ?? ''}`);
+      if (has_) return end('submitted', null, { confirmation: `The directory already has it: ${has_}`.slice(0, 280), listing_url: null, outlook: 'works' });
+      // A CAPTCHA that only shows once the button is pressed: next time round it is solved before sending.
+      if (q.captcha && !p.captcha && o.captcha && solved < 3) continue;
       if (q.captcha) return end('needs_human', 'CAPTCHA on the form', { outlook: 'captcha' });
       const why = [...complaints(before, q), ...(word.refused ? [word.refused] : []), ...(h.alive && !h.net.length ? stopped(q, filled) : [])];
       if (why.length) return end('needs_human', `the form refused it: ${why.join('; ')}`.slice(0, 280));
+      // No words, but the site's server took the request and the form is gone or empty again: it has it.
+      const kept = q.fields.filter((f) => !['checkbox', 'radio', 'file', 'select', 'combo', 'password'].includes(f.type) && f.value).length;
+      if (word.took && (q.url !== p.url || !kept)) return end('submitted', null, { confirmation: word.took, listing_url: q.url !== p.url ? q.url : null, outlook: 'works' });
       const next = kind(q);
       if (next === 'payment') return end('skipped', 'only paid listings', { outlook: 'paid' });
       // Another step, a sign-in, or nothing at all. Nothing at all may still have sent it: never again.
@@ -296,7 +355,25 @@ export async function submit(o) {
       return end('unconfirmed', 'the form was sent, but the site did not confirm it');
     }
     const way = wayIn(p, seen, signedIn);
-    if (!way) return end('needs_human', p.captcha ? 'CAPTCHA' : 'no submission form found', { outlook: p.captcha ? 'captcha' : 'no_form' });
+    if (!way) {
+      // No link says so: look where directories usually keep the form, once.
+      if (!guessed && !p.captcha) {
+        guessed = true;
+        let found = false;
+        for (const u of guesses(o.url).slice(0, 7)) {
+          try { await b.goto(u); } catch (e) { if (e.name === 'BrowserGone' || e.constructor.name === 'BrowserGone') throw e; continue; }
+          await sleep(settle);
+          const g = await read();
+          if (/\b(404|not found|page (does not|doesn.t) exist)\b/i.test(`${g.title} ${g.text.slice(0, 200)}`)) continue;
+          if (['product_form', 'signup', 'login', 'email_login', 'sso'].includes(kind(g)) && new URL(g.url).pathname !== new URL(p.url).pathname) { log(`found a form at ${g.url}`); found = true; break; }
+        }
+        if (found) continue;
+        await b.goto(p.url).catch(() => {});
+        await sleep(settle);
+        last = p;
+      }
+      return end('needs_human', p.captcha ? 'CAPTCHA' : 'no submission form found', { outlook: p.captcha ? 'captcha' : 'no_form' });
+    }
     await click(way, p);
   }
   return end(sent ? 'unconfirmed' : 'needs_human', 'too many steps', { outlook: 'unclear' });

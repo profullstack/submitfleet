@@ -8,6 +8,8 @@ import { confirmation } from './page.mjs';
 const page = (t, b) => `<!doctype html><meta charset=utf-8><title>${t}</title><body><h1>${t}</h1>${b}`;
 const FORM = (extra = '', action = '') => `<form method=post action="${action}"><p><label>Tool name * <input name=n required></label><p><label>Website * <input type=url name=u required></label><p><label>Tagline <input name=t maxlength=50></label><p>Tell us about it<br><textarea name=d required></textarea>${extra}<p><label><input type=checkbox name=news> Send me the newsletter</label><p><button type=button>Boost for $49</button> <button>Submit tool</button></form>`;
 const got = {};
+const flags = {};
+const ROBOT = () => FORM('<div class="g-recaptcha" data-sitekey="6Lpractice00000000000000000000000000000" style="width:300px;height:70px">robot?<textarea name="g-recaptcha-response" style="display:none"></textarea></div>');
 let user = null, code = null;
 const mails = [];
 let pw = 'something we no longer know';
@@ -45,7 +47,7 @@ const server = createServer(async (q, s) => {
     case '/ours': if (user !== 'ours') return go('/ours-login'); return post ? send(page('Done', '<p>Your submission has been received.</p>')) : send(page('Submit', FORM()));
     case '/ours-login': if (post) { if (f.p === pw) { user = 'ours'; return go('/ours'); } return send(page('Log in', `<p>Invalid email or password.</p>${LOGIN}`)); } return send(page('Log in', LOGIN));
     case '/ours-join': return post ? send(page('Create your account', `<p>This email is already registered.</p>${JOIN}`)) : send(page('Create your account', JOIN));
-    case '/ours-forgot': if (post) { mails.push({ at: Date.now(), codes: [], links: [`${base}/ours-new`] }); return send(page('Forgot password', '<p>Check your email for the link.</p>')); } return send(page('Forgot password', '<form method=post><label>Email <input type=email name=e required></label><button>Send reset link</button></form>'));
+    case '/ours-forgot': if (post) { mails.push({ at: Date.now(), codes: [], links: [`${base}/ours-new`] }); return send(page('Forgot password', '<p>Check your email for the link.</p>')); } return send(page('Forgot password', '<form method=post><label>Email <input type=email name=e required></label><button>Send reset email</button></form>'));
     case '/ours-new': if (post) { pw = f.p; return go('/ours-login'); } return send(page('Choose a new password', '<form method=post><label>New password <input type=password name=p required></label><label>Again <input type=password name=p2 required></label><button>Reset password</button></form>'));
     // A mail link that only counts once a button on its page is pressed.
     case '/press': if (user !== 'press') return go('/press-login'); return post ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', FORM()));
@@ -59,6 +61,22 @@ const server = createServer(async (q, s) => {
     // The browser holds the form back over a field whose label did not say it was needed.
     case '/held': return send(page('Submit', FORM('<p><label>Favourite colour <input name=z pattern="[a-z]+" value="123"></label>')));
     case '/pictures': return post ? send(page('Done', '<p>Thank you for your submission.</p>')) : send(page('Submit', `${FORM('<p><label>Logo * <input type=file accept="image/*" name=l required></label><p><label>Screenshots * <input type=file accept="image/*" name=s required multiple></label><input type=hidden name=files>')}<script>document.forms[0].onsubmit=()=>{const f=document.forms[0];f.files.value=f.l.files[0].name+','+f.s.files[0].name}</script>`));
+    // A wall of Google and GitHub buttons, the email way behind one more link, and a terms box the site drew itself.
+    case '/wall': if (user !== 'wall') return go('/wall-in'); return post ? send(page('Done', '<p>Submission received. It is pending review.</p>')) : send(page('Add your product', FORM()));
+    case '/wall-in': return send(page('Sign in', '<button>Continue with Google</button><button>Continue with GitHub</button><a href="/wall-email">Continue with email</a>'));
+    case '/wall-email': if (post) { user = 'wall'; return go('/wall'); } return send(page('Create your account', '<form method=post><p><label>Email <input type=email name=e required></label><p><label>Password <input type=password name=p required></label><div role=checkbox aria-checked=false id=tos tabindex=0 style="width:18px;height:18px;border:1px solid">&nbsp;</div><label for=tos>I agree to the terms</label><p><button id=mk disabled>Create account</button></form><script>tos.onclick=()=>{tos.setAttribute("aria-checked","true");mk.disabled=false}</script>'));
+    // No link to the form anywhere: it is where such forms usually are.
+    case '/nolink': return send(page('A quiet directory', '<p>Hand-picked software for people who make things, updated every week by two editors who try each one.</p><a href="/about">About</a>'));
+    case '/submit-startup': if (flags.listed) return post ? send(page('Done', '<p>Thanks! Your product is in the review queue.</p>')) : send(page('Get listed', FORM())); return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
+    // Not a word: its own server takes the form, and the page empties it.
+    case '/quiet': return send(page('Submit', `${FORM()}<script>document.forms[0].onsubmit=(e)=>{e.preventDefault();fetch('/api/tools',{method:'POST',body:new URLSearchParams(new FormData(document.forms[0]))}).then(()=>document.forms[0].reset())}</script>`));
+    case '/api/tools': return s.writeHead(201, { 'content-type': 'application/json' }).end('{"id":7}');
+    // Sent once before: the directory says it already has it.
+    case '/dupe': return post ? send(page('Submit', `<p>This website has already been submitted to our directory.</p>${FORM()}`)) : send(page('Submit', FORM()));
+    // A CAPTCHA, and the answer a solver gives is what the site checks.
+    case '/robot': return post ? (f['g-recaptcha-response'] === 'tok-123' ? send(page('Done', '<p>Thanks for submitting.</p>')) : send(page('Submit', `<p>Invalid captcha, please try again.</p>${ROBOT()}`))) : send(page('Submit', ROBOT()));
+    // A newsletter box is not a way to sign in.
+    case '/letter': return send(page('Tools weekly', '<p>The best new tools every week, read by thousands of makers around the whole world, free.</p><a href="/x-login">Sign in</a><form method=post><input type=email name=nl placeholder="you@example.com" required><button>Subscribe</button></form>'));
     default: return send(page('Dashboard', '<p>Welcome back. Nothing here yet, but this page has some words on it so it looks real.</p>'));
   }
 }).listen(0, '127.0.0.1');
@@ -67,11 +85,11 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = local('autotest');
 const PNG = (name) => ({ name, type: 'image/png', base64: 'iVBORw0KGgo=' });
 const facts = { name: 'Acme & "Sons"', url: 'https://acme.test/', tagline: 'Invoices that chase themselves, politely, until the money is in', short_description: 'Invoices that chase themselves.', description: 'Acme sends invoices and follows up.\nIt stops when they are paid.', categories: 'invoicing, saas' };
-const run = (path, ask = async (_a, open, keys) => pick({ fields: open.flatMap((x) => (x.options ? [{ n: x.n, option: 'Developer Tools' }] : [{ n: x.n, fact: 'invented_fact' }])) }, open, keys), known = false) =>
-  submit({ browser, url: base + path, facts, about: 'Acme', ask, settleMs: 350, mail: async ({ used }) => mails.filter((m) => !used?.has(m)).at(-1) ?? null, pictures: { logo: PNG('logo.png'), shot: PNG('screenshot.png') }, account: { email: 'go-1@in.submitfleet.com', username: 'go1', password: 'pw-A7!xxxxxxx', known } });
+const run = (path, ask = async (_a, open, keys) => pick({ fields: open.flatMap((x) => (x.options ? [{ n: x.n, option: 'Developer Tools' }] : [{ n: x.n, fact: 'invented_fact' }])) }, open, keys), known = false, captcha = null) =>
+  submit({ browser, captcha, log: process.env.V ? console.log : undefined, url: base + path, facts, about: 'Acme', ask, settleMs: 350, mail: async ({ used }) => mails.filter((m) => !used?.has(m)).at(-1) ?? null, pictures: { logo: PNG('logo.png'), shot: PNG('screenshot.png') }, account: { email: 'go-1@in.submitfleet.com', username: 'go1', password: 'pw-A7!xxxxxxx', known } });
 let bad = 0;
-const expect = async (path, status, check = () => true, known = false) => {
-  const r = await run(path, undefined, known).catch((e) => ({ status: 'threw', reason: e.message }));
+const expect = async (path, status, check = () => true, known = false, captcha = null) => {
+  const r = await run(path, undefined, known, captcha).catch((e) => ({ status: 'threw', reason: e.message }));
   const ok = r.status === status && check(r, got[path]);
   if (!ok) bad++;
   console.log(ok ? 'ok  ' : 'BAD ', path, r.status, r.confirmation ?? r.reason ?? '', ok ? '' : JSON.stringify(got[path]));
@@ -109,6 +127,18 @@ await expect('/pictures', 'submitted', (_r, f) => f.files === 'logo.png,screensh
   console.log(wrong.length ? 'BAD ' : 'ok  ', 'what counts as confirmed', wrong.join(' / '));
 }
 await expect('/for-directories', 'needs_human', (r) => r.outlook === 'no_form' && !got['/for-directories']);
+// Engine 5: the email way past sign-in buttons, forms no link leads to, answers without words, and CAPTCHAs.
+await expect('/wall', 'submitted', (_r, f) => f.n === facts.name && got['/wall-email'].e === 'go-1@in.submitfleet.com');
+await expect('/nolink', 'needs_human', (r) => r.outlook === 'no_form' && r.evidence?.url?.endsWith('/nolink'));
+flags.listed = true;
+await expect('/nolink', 'submitted', () => got['/submit-startup']?.n === facts.name);
+flags.listed = false;
+await expect('/quiet', 'submitted', (r) => /accepted the form/.test(r.confirmation) && got['/api/tools']?.n === facts.name);
+await expect('/dupe', 'submitted', (r) => /already has it/.test(r.confirmation));
+await expect('/robot', 'needs_human', (r) => r.outlook === 'captcha' && !got['/robot']);
+await expect('/robot', 'submitted', (_r, f) => f['g-recaptcha-response'] === 'tok-123', false, async (c) => (c.kind === 'recaptcha_v2' && c.site_key.startsWith('6Lpractice') && c.website_url.endsWith('/robot') ? 'tok-123' : null));
+await expect('/robot', 'needs_human', (r) => r.outlook === 'captcha', false, async () => null);
+await expect('/letter', 'needs_human', (r) => r.outlook === 'no_form' && !got['/letter']);
 // The model is only asked what code cannot settle, and only for a number.
 {
   const asked = [];

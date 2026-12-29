@@ -47,11 +47,19 @@ export const READ = `(() => {
     const l = label(e) || txt(e), f = e.closest('form');
     fields.push({ n, type: 'combo', label: l.slice(0, 200), name: e.id || '', hint: txt(e).slice(0, 80), required: /\\*/.test(l), max: null, value: txt(e).slice(0, 60), form: f ? [...document.forms].indexOf(f) : -1, bad: false });
   }
+  // Boxes drawn by the site instead of the browser: a terms box is often one of these.
+  for (const e of document.querySelectorAll('[role=checkbox]:not(input),button[role=switch]')) {
+    if (!vis(e) || e.hasAttribute('data-sf') || e.getAttribute('aria-disabled') === 'true') continue;
+    e.setAttribute('data-sf', ++n);
+    const by = e.id && document.querySelector('label[for="' + CSS.escape(e.id) + '"]');
+    const l = label(e) || txt(by) || txt(e.closest('label')) || txt(e.parentElement).slice(0, 200), f = e.closest('form');
+    fields.push({ n, type: 'checkbox', custom: true, label: l.slice(0, 200), name: e.id || '', hint: '', required: e.getAttribute('aria-required') === 'true' || /\\*/.test(l), max: null, value: e.getAttribute('aria-checked') === 'true' ? 'on' : '', form: f ? [...document.forms].indexOf(f) : -1, bad: false, stops: '' });
+  }
   for (const e of document.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a[href]')) {
     const t = (txt(e) || e.value || e.getAttribute('aria-label') || '').slice(0, 80);
     if (!t || !vis(e) || e.hasAttribute('data-sf')) continue;
     const link = e.tagName === 'A' ? e.href : null;
-    if (link && !/submit|add|list|post|sign|log ?in|register|join|get started|continue|free|account|launch|forgot|reset|verify|confirm|activate/i.test(t)) continue;
+    if (link && !/submit|add|list|post|sign|log[ -]?in|register|join|get started|continue|free|account|launch|forgot|reset|verify|confirm|activate|suggest|contribute|promote|share your|get (featured|listed)|e-?mail|password|magic|resend|new (product|tool|project|startup|listing)/i.test(t)) continue;
     e.setAttribute('data-sf', ++n);
     buttons.push({ n, text: t, link, submit: e.type === 'submit', off: Boolean(e.disabled || e.getAttribute('aria-disabled') === 'true'), form: e.form ? [...document.forms].indexOf(e.form) : -1 });
     if (buttons.length > 90) break;
@@ -59,6 +67,34 @@ export const READ = `(() => {
   const frames = [...document.querySelectorAll('iframe')].filter(vis).map((f) => f.src);
   const captcha = frames.some((s) => /recaptcha\\/(api2|enterprise)\\/anchor(?!.*size=invisible)|hcaptcha\\.com|challenges\\.cloudflare\\.com|arkoselabs|funcaptcha/i.test(s)) || [...document.querySelectorAll('.g-recaptcha:not([data-size=invisible]),.h-captcha,.cf-turnstile')].some(vis);
   return JSON.stringify({ url: location.href, title: document.title, text: txt(document.body).slice(0, 12000), fields, buttons, captcha });
+})()`;
+
+/** Runs in the page: which CAPTCHA it shows and its public site key. Returns a JSON string, 'null' when it cannot tell. */
+export const CAPTCHA = `(() => {
+  const key = (sel) => { const e = document.querySelector(sel); return e && e.getAttribute('data-sitekey'); };
+  const src = (re) => { for (const f of document.querySelectorAll('iframe')) { const m = (f.src || '').match(re); if (m) return m[1]; } return null; };
+  const ts = key('.cf-turnstile[data-sitekey]') || src(/challenges\\.cloudflare\\.com\\/.*?\\/(0x[0-9A-Za-z_-]{10,})/);
+  if (ts) return JSON.stringify({ kind: 'turnstile', site_key: ts });
+  const hc = key('.h-captcha[data-sitekey]') || src(/hcaptcha\\.com\\/.*[?&#]sitekey=([0-9a-f-]{20,})/i);
+  if (hc) return JSON.stringify({ kind: 'hcaptcha', site_key: hc });
+  const rc = key('.g-recaptcha[data-sitekey]') || src(/recaptcha\\/(?:api2|enterprise)\\/anchor\\?.*?[?&]k=([0-9A-Za-z_-]{20,})/);
+  if (rc) return JSON.stringify({ kind: 'recaptcha_v2', site_key: rc });
+  return 'null';
+})()`;
+/** Runs in the page: hands the solved token to the form, the way the widget itself would. */
+export const ANSWER = (token) => `(() => {
+  const t = ${JSON.stringify(String(token))};
+  let fields = 0, calls = 0;
+  for (const name of ['g-recaptcha-response', 'h-captcha-response', 'cf-turnstile-response'])
+    for (const e of document.querySelectorAll('[name="' + name + '"],#' + name)) { e.value = t; if (e.tagName === 'TEXTAREA') e.innerHTML = t; fields++; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }
+  const call = (f) => { try { if (typeof f === 'function') { f(t); return 1; } if (typeof f === 'string' && typeof window[f] === 'function') { window[f](t); return 1; } } catch {} return 0; };
+  for (const e of document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile')) calls += call(e.getAttribute('data-callback'));
+  try {
+    const walk = (o, d) => { if (!o || d > 5) return; for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === 'object' && !(v instanceof Node)) { if (typeof v.callback === 'function' && 'sitekey' in v) calls += call(v.callback); else walk(v, d + 1); } } };
+    const c = window.___grecaptcha_cfg && window.___grecaptcha_cfg.clients;
+    if (c) for (const k of Object.keys(c)) walk(c[k], 0);
+  } catch {}
+  return JSON.stringify({ fields, calls });
 })()`;
 
 const has = (re, s) => re.test(s || '');
@@ -104,6 +140,7 @@ const MONEY = /\$|€|£|\bpay\b|payment|checkout|purchase|buy|upgrade|boost|pre
 export const isPaidButton = (t) => MONEY.test(t) && !/free|\$0\b/i.test(t);
 const OAUTH = /(continue|sign ?(in|up)|log ?in|register) (with|via|using) (?!e-?mail|password|a? ?(magic )?link|code)|^(google|github|twitter|x|linkedin|apple|microsoft)$/i;
 
+const NEWS = /subscribe|newsletter|notify me|join the (list|waitlist)|keep me (posted|updated)/i;
 export function kind(p) {
   const pass = p.fields.filter((f) => f.type === 'password');
   const facts = new Set(p.fields.map(factFor));
@@ -114,7 +151,9 @@ export function kind(p) {
   if (has(OTHER, `${p.title} ${p.url}`) && !pass.length) return 'other';
   if (product >= 2 && !pass.length) return 'product_form';
   if (pass.length) return pass.length > 1 || has(/sign ?up|create (an |your )?account|register|join/i, `${p.title} ${p.url} ${p.buttons.filter((b) => b.submit).map((b) => b.text).join(' ')}`) ? 'signup' : 'login';
-  if (facts.has('account.email') && product === 0 && p.fields.length <= 3 && has(/sign|log ?in|magic|continue|account|code|forgot|reset|password/i, `${p.title} ${p.url} ${p.buttons.map((b) => b.text).join(' ')}`)) return 'email_login';
+  // An address box whose only button subscribes to a newsletter is not a way in.
+  const letter = (f) => f.form >= 0 && p.buttons.some((b) => b.form === f.form && !b.link) && p.buttons.filter((b) => b.form === f.form && !b.link).every((b) => NEWS.test(b.text));
+  if (p.fields.some((f) => factFor(f) === 'account.email' && !letter(f)) && product === 0 && p.fields.length <= 3 && has(/sign|log[ -]?in|magic|continue|account|code|forgot|reset|password/i, `${p.title} ${p.url} ${p.buttons.filter((b) => !NEWS.test(b.text)).map((b) => b.text).join(' ')}`)) return 'email_login';
   if (p.fields.length && p.fields.length <= 8 && p.fields.some((f) => has(/code|otp|digit/, words(f)) || f.max === 1)) return 'code';
   if (product === 1 && facts.has('url')) return 'product_form';
   if (p.buttons.some((b) => OAUTH.test(b.text)) && !p.fields.some((f) => f.type !== 'checkbox')) return 'sso';
@@ -127,10 +166,10 @@ export function submitButton(p, filled) {
   const forms = filled.map((n) => p.fields.find((f) => f.n === n)?.form).filter((x) => x !== undefined);
   const form = forms.sort((a, b) => forms.filter((x) => x === b).length - forms.filter((x) => x === a).length)[0];
   const score = (b) => {
-    if (b.link || OAUTH.test(b.text) || isPaidButton(b.text) || has(/cancel|back\b|reset(?! (my |your )?password| link| instructions)|search|subscribe|log ?out|upload|add (another|more)|preview|close|menu|select|choose|pick|replace|play|watch|image|bold|italic|heading|quote|toggle/i, b.text)) return -1;
+    if (b.link || OAUTH.test(b.text) || isPaidButton(b.text) || has(/cancel|back\b|(?<!(send|request) )reset(?! (my |your )?password| link| instructions| e-?mail)|search|subscribe|log[ -]?out|upload|add (another|more)|preview|close|menu|select|choose|pick|replace|play|watch|image|bold|italic|heading|quote|toggle/i, b.text)) return -1;
     // Beside a form of its own, only its own buttons send it.
     if (form >= 0 && b.form !== form && own.some((x) => x.form === form && !x.link)) return -1;
-    return (b.submit ? 3 : 0) + (b.form === form && form !== -1 ? 3 : 0) + (has(/submit|send|publish|list (my|your|it)|add (my|your|tool|product|startup|site)|launch/i, b.text) ? 4 : 0) + (has(/next|continue|save|create|sign ?up|register|log ?in|sign ?in|verify|confirm|get started/i, b.text) ? 2 : 0) + (has(/free/i, b.text) ? 2 : 0);
+    return (b.submit ? 3 : 0) + (b.form === form && form !== -1 ? 3 : 0) + (has(/submit|send|publish|list (my|your|it)|add (my|your|tool|product|startup|site)|launch/i, b.text) ? 4 : 0) + (has(/next|continue|save|create|sign[ -]?up|register|log[ -]?in|sign[ -]?in|verify|confirm|get started|(send|request|e-?mail)( me)?( an?| the| my)?( password)? (reset|magic|sign[ -]?in|log[ -]?in|verification)?\s?(link|code|e-?mail|instructions)|^(send|request) reset/i, b.text) ? 2 : 0) + (has(/free/i, b.text) ? 2 : 0);
   };
   return own.map((b) => [score(b), b]).filter(([s]) => s > 1).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
 }
@@ -152,7 +191,7 @@ export function wayIn(p, seen, signedIn = false) {
   const fresh = p.buttons.filter((b) => !isPaidButton(b.text) && !seen.has(`${p.url}|${b.text}`) && !OAUTH.test(b.text) && !OTHER.test(`${b.text} ${b.link ?? ''}`)
     // The button of a form with fields sends that form; it does not lead to another.
     && !(b.submit && b.form >= 0 && p.fields.some((f) => f.form === b.form)));
-  const to = fresh.find((b) => has(/\bsubmit\b|\badd (your|a|my)\b|\blist (your|a|my)\b|\b(new|post a) (listing|product|tool|launch)\b|\blaunch (your|now|a)\b/i, b.text));
+  const to = fresh.find((b) => has(/\bsubmit\b|\badd (your|a|my)\b|\blist (your|a|my)\b|\b(new|post a) (listing|product|tool|launch|project|startup)\b|\blaunch (your|now|a)\b|\bget (listed|featured)\b|\bsuggest (a|your)\b|\bshare your (product|tool|project|startup)\b|\bpromote (your|a)\b/i, b.text));
   if (to || signedIn) return to ?? null;
   return fresh.find((b) => has(/sign ?up|create (an )?account|register|get started|join/i, b.text)) ?? fresh.find((b) => has(/free/i, b.text)) ?? fresh.find((b) => has(/^(sign|log) ?in$/i, b.text)) ?? null;
 }
@@ -198,7 +237,7 @@ export const WATCH = `(() => {
   w.on = true;
   const add = (t) => { t = String(t || '').replace(/\\s+/g, ' ').trim(); if (t.length > 3 && t.length < 400 && w.said.length < 80) w.said.push(t); };
   new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') add(m.target.data); for (const n of m.addedNodes) if (n.nodeType === 3) add(n.data); else if (n.nodeType === 1 && !/^(SCRIPT|STYLE|LINK)$/.test(n.tagName)) add(n.innerText || n.textContent); } }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  const net = (method, url, status, body) => { try { if (!/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET') && w.net.length < 20) w.net.push({ host: new URL(url, location.href).hostname, status, body: String(body || '').slice(0, 600) }); } catch {} };
+  const net = (method, url, status, body) => { try { const u = new URL(url, location.href); if (!/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET') && w.net.length < 20) w.net.push({ host: u.hostname, path: u.pathname, status, body: String(body || '').slice(0, 600) }); } catch {} };
   const F = window.fetch;
   window.fetch = async function (i, o) { const r = await F.apply(this, arguments); try { r.clone().text().then((t) => net((o && o.method) || (i && i.method), (i && i.url) || i, r.status, t), () => {}); } catch {} return r; };
   const open = XMLHttpRequest.prototype.open;
@@ -218,7 +257,10 @@ export function heard(h, pageHost) {
     if (n.status < 300 && m && meant(m) && !NO.test(m) && /submitted|received|success|thank|review|added/i.test(m)) return { said: m };
   }
   const t = h.said.find((x) => x.length < 160 && NO.test(x) && !/required fields? (are )?marked/i.test(x));
-  return t ? { refused: t } : {};
+  if (t) return { refused: t };
+  // No words at all, but the site's own server took the request that carried the form. Not its counters and trackers.
+  const took = h.net.find((n) => base(n.host) === base(pageHost) && n.status >= 200 && n.status < 300 && !/analytic|track|event|collect|vitals|telemetry|pageview|session|csrf|log\b|ping|beacon|view|search|suggest|upload|presign|auth|like|vote/i.test(n.path ?? '') && !/"(error|errors)"\s*:\s*(?!null|\[\]|\{\}|""|false)|"(success|ok)"\s*:\s*false/i.test(n.body));
+  return took ? { took: `The site accepted the form (its server answered ${took.status} at ${(took.path ?? '').slice(0, 60)})` } : {};
 }
 /** Fields the browser itself would not send the form without. Only when what was typed is still there. */
 export const stopped = (q, filled) => (filled.some((n) => q.fields.find((f) => f.n === n)?.value) ? q.fields.filter((f) => f.stops && !filled.includes(f.n)).map((f) => `${(f.label || f.hint || f.name).slice(0, 60)}: ${f.stops}`) : []);
@@ -232,4 +274,27 @@ export function complaints(before, after) {
   const old = before.text;
   const said = [...after.text.matchAll(/[^.!?\n]{0,60}(is required|required field|please (enter|fill|select|choose|provide|add|upload)|invalid|must be|too (short|long)|already (exists|registered|taken|in use|been submitted|listed))[^.!?\n]{0,80}/gi)].map((m) => m[0].trim()).filter((q) => !old.includes(q));
   return [...new Set([...bad, ...said])].slice(0, 4);
+}
+
+/** Past a wall of Google and GitHub buttons: the one that offers an address and a password, or a mailed link. */
+export function emailWay(p, tried) {
+  return p.buttons.find((b) => !b.off && !tried.has(`email|${p.url}|${b.text}`) && has(/(continue|sign[ -]?(in|up)|log[ -]?in|register|join) (with|via|using) (your )?(e-?mail|password|a? ?(magic )?link|code)|^(use|with|or) (your )?e-?mail|e-?mail (instead|address|and password|me a)|^e-?mail$|other (sign[ -]?in )?options/i, b.text)) ?? null;
+}
+
+/** Where directories usually keep their form, for a page that links to none. Same site only. */
+export function guesses(url) {
+  const u = new URL(url);
+  const here = u.pathname.replace(/\/+$/, '');
+  return ['/submit', '/add', '/submit-tool', '/submit-startup', '/submit-product', '/launch', '/get-listed', '/add-tool', '/add-listing', '/submit-a-tool', '/submit-your-tool', '/new'].filter((x) => x !== here).map((x) => `${u.origin}${x}`);
+}
+
+/** The directory says it already has this product: what was sent before did arrive. Never about an account's address. */
+export function already(before, after, extra = '') {
+  const old = before.text;
+  const re = /[^.!?\n]{0,80}\b(url|site|website|domain|product|tool|app|startup|project|listing|submission|link|it)\b[^.!?\n]{0,60}\b(already|has been|was) (been )?(exists?|submitted|added|listed|registered|in (our|the) (directory|database|queue|list|system))[^.!?\n]{0,60}|[^.!?\n]{0,60}\b(already (submitted|listed|in (our|the) (directory|database|queue))|duplicate (submission|entry|listing|url))[^.!?\n]{0,60}/gi;
+  for (const m of `${after.text}\n${extra}`.matchAll(re)) {
+    const q = m[0].trim();
+    if (!old.includes(q) && !/e-?mail|account|user ?name|address|password|sign|log[ -]?in/i.test(q)) return q.slice(0, 240);
+  }
+  return null;
 }

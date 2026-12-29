@@ -5,8 +5,9 @@ rented for that customer alone, and reports what the directory said.
 
 - `browser.mjs` rents and drives the browser (c0mpute's HTTP API). Nothing runs on the worker's machine.
 - `page.mjs` reads a page: fields, buttons, CAPTCHA, what kind of page it is, whether the site confirmed.
-- `engine.mjs` files one submission. It fills only approved facts, never pays, never solves a CAPTCHA, never resets a
-  password, and reports `submitted` only with the directory's own words.
+- `engine.mjs` files one submission. It fills only approved facts, never pays, resets a password only on an account
+  it made itself, and reports `submitted` only on the directory's own word: what its page says, what its server
+  answered to the form, or that it already has the product.
 - `ai.mjs` asks a c0mpute model which fact or option belongs in a field its label did not settle. It can only pick from
   the lists it is given. What worked is saved as the directory's recipe, so the next customer needs no model.
 - `mailbox.mjs` reads verification mail to `*@in.submitfleet.com`.
@@ -20,3 +21,21 @@ rented for that customer alone, and reports what the directory said.
 - The logo comes from the product (or its page's icon); the screenshot is taken in the rented browser.
 - `ENGINE` in `worker.mjs`: raise it when the engine learns something. What an older one stopped at before sending
   anything (`needs_human`) is then handed out once more. Forms that may have arrived never are.
+
+## Engine 5: what is no longer left to a person
+
+- **Sign-in buttons.** A page of Google and GitHub buttons is only a stop when it offers no address and password or
+  mailed link behind them. Directories that truly take nothing else stay closed: we hold no Google or GitHub account
+  for customers.
+- **CAPTCHAs.** With `SF_CAPTCHA_KEY` (a c0mpute key) reCAPTCHA v2, hCaptcha and Turnstile on a form are solved by
+  c0mpute's `captcha-buster` and the answer is handed to the form. Three solves a run at most; without the key, or when
+  the site still refuses, the run ends as before. A site that blocks the browser outright is never worked around.
+- **No form found.** Before giving up, the usual places are looked at once (`/submit`, `/add`, `/submit-tool`, ...).
+- **Silence.** A form whose page says nothing counts when the site's own server took the request and the form is
+  gone or empty again. "Already submitted" counts too: the earlier try arrived.
+- **Second looks.** A run that stopped or broke before sending is handed out again to a newer engine. A form that was
+  sent and never confirmed gets one more try from engine 5 on, never a third.
+- **Several browsers.** Our own (admin) workspace is worked by up to `SUBMITFLEET_AUTO_LANES` browsers at once, never
+  two on one directory. Customers keep one. `SF_WORKERS` is how many the worker runs (c0mpute allows three rentals).
+- **Evidence.** What a run that was not confirmed was looking at goes to `~/submitfleet-runner/auto-evidence.jsonl`
+  (page words, fields, buttons, the site's answers). Write the next engine from that file, not from guesses.

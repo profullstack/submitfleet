@@ -190,16 +190,21 @@ async function home() {
     if (firstLine) root.append(firstLine);
     return root;
   }
-  const waiting = queue.filter((q) => q.state === 'needs_human').length;
+  // One count for the whole workspace: the campaign cards below only show the latest eight.
+  const o = await api('/overview').catch(() => null);
   const statuses = await Promise.all(campaigns.slice(0, 8).map((c) => api(`/campaigns/${c.id}/status`)));
-  const live = statuses.reduce((n, s) => n + (s.intents.published_verified || 0), 0);
-  const submitted = statuses.reduce((n, s) => n + (s.intents.submitted || 0) + (s.intents.scheduled || 0) + (s.intents.under_review || 0), 0);
+  const waiting = o ? o.waiting : queue.filter((q) => q.state === 'needs_human').length;
+  const live = o ? o.live : statuses.reduce((n, s) => n + (s.intents.published_verified || 0), 0);
+  const submitted = o ? o.submitted : statuses.reduce((n, s) => n + (s.intents.submitted || 0) + (s.intents.scheduled || 0) + (s.intents.under_review || 0), 0);
+  const kpi = (n, label) => h('div', { class: 'card kpi' }, h('b', {}, fmt(n)), h('span', {}, label));
   root.append(
     pageHead('Overview', null, link('/app/products/new', 'Add product', 'btn')),
-    h('div', { class: 'grid3' },
-      h('div', { class: 'card kpi' }, h('b', {}, fmt(waiting)), h('span', {}, 'waiting for you')),
-      h('div', { class: 'card kpi' }, h('b', {}, fmt(submitted)), h('span', {}, 'submitted, awaiting review')),
-      h('div', { class: 'card kpi' }, h('b', {}, fmt(live)), h('span', {}, 'live listings'))),
+    h('div', { class: o?.automatic ? 'grid4' : 'grid3' },
+      o?.automatic ? kpi(o.queued + o.working, o.working ? `in line, ${fmt(o.working)} being filed now` : 'in line to be submitted for you') : null,
+      kpi(submitted, 'submitted, awaiting review'),
+      kpi(live, 'live listings'),
+      kpi(waiting, 'waiting for you')),
+    o?.automatic ? autoLine(o) : null,
     h('div', { class: 'section-title' }, 'Products'),
     h('div', { class: 'grid2' }, products.map(productCard)),
   );
@@ -209,6 +214,17 @@ async function home() {
   const line = planLine(plan);
   if (line) root.append(h('div', { class: 'section-title' }, 'Plan'), line);
   return root;
+}
+
+/** What automatic submission did with the rest: nothing here is asked of the owner. */
+function autoLine(o) {
+  const parts = [];
+  if (o.sent) parts.push(`${fmt(o.sent)} sent, the site did not say it has them`);
+  if (o.held) parts.push(`${fmt(o.held)} in campaigns that are paused or not started`);
+  if (!parts.length && !o.closed) return null;
+  return h('div', { class: 'card' },
+    parts.length ? h('p', { class: 'small' }, `${parts.join(' · ')}.`) : null,
+    o.closed ? h('p', { class: 'small' }, h('b', {}, `${fmt(o.closed)} closed to automatic submission: `), o.closed_why.map((w) => `${fmt(w.n)} ${w.why}`).join(' · '), '. Nothing is asked of you; file one by hand from its campaign if you want it.') : null);
 }
 
 function productCard(p) {
