@@ -74,6 +74,16 @@ describe('pages', () => {
     expect(html).toMatch(/<b>1008<\/b><span>destinations in the catalog/);
   });
 
+  it('the pricing block has a way to start, and /signup is titled as a sign-up', async () => {
+    const landing = await (await app.request('/')).text();
+    const at = landing.indexOf('id="pricing"');
+    const pricing = landing.slice(at, landing.indexOf('</section>', at));
+    expect(pricing).toContain('href="/signup"');
+    expect(pricing).toMatch(/Start with [0-9]+ free submissions/);
+    expect(await (await app.request('/signup')).text()).toContain('<title>SubmitFleet: create your account</title>');
+    expect(await (await app.request('/login')).text()).toContain('<title>SubmitFleet: sign in</title>');
+  });
+
   it('the app redirects to sign-in when signed out, and pages carry no inline script or style', async () => {
     jar.clear();
     const res = await req('GET', '/app/products');
