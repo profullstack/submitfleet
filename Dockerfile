@@ -27,5 +27,12 @@ COPY --from=build --chown=node:node /app/dist ./dist
 RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+# The server does not listen until migrations and the catalog import have run
+# (src/cli.ts). That took 23 s when measured on a busy dev2, and takes longer under more load
+# or when a migration rewrites rows. Without a start period Docker calls the
+# container unhealthy after three missed checks (90 s), watchdog-autoheal
+# restarts it, and the boot starts over: a loop a restart cannot get out of.
+# During the start period a failed check does not count, and the first one that
+# passes ends it.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
 CMD ["node", "dist/cli.js", "serve", "--port", "3000"]
