@@ -31,6 +31,19 @@ const OUTLOOK_DAYS = 90;
 export const OUTLOOKS = ['works', 'captcha', 'sso', 'paid', 'no_form', 'blocked', 'community', 'unclear'] as const;
 export type Outlook = (typeof OUTLOOKS)[number];
 const BAD: Outlook[] = ['captcha', 'sso', 'paid', 'no_form', 'blocked', 'community'];
+const SQL_BAD = BAD.map((o) => `'${o}'`).join(', ');
+/** What a worker that has learned more may look at again. A paid form and a community stay shut whatever it knows. */
+const SQL_REOPEN = "'captcha', 'sso', 'no_form', 'blocked'";
+/**
+ * From this engine on, a form that was sent and never confirmed gets one second look: the engine reads the
+ * site's own answer, and a directory that already has the product says so, which is a confirmation.
+ */
+const SECOND_LOOK = 5;
+/**
+ * A run a newer engine may take the place of: one that stopped or broke before anything was sent, and, once, an
+ * older engine's form that was never confirmed. `r` is the run, the two parameters are the asking engine.
+ */
+const again = (r: string) => `((${r}.status IN ('needs_human', 'failed') AND ${r}.engine < ?) OR (${r}.status = 'unconfirmed' AND ${r}.engine < ${SECOND_LOOK} AND ? >= ${SECOND_LOOK}))`;
 export const RUN_STATUSES = ['submitted', 'unconfirmed', 'needs_human', 'skipped', 'failed'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 const COMMUNITY = /(^|\.)(reddit\.com|news\.ycombinator\.com|lobste\.rs|indiehackers\.com|facebook\.com|discord\.(com|gg)|t\.me|x\.com|twitter\.com|linkedin\.com)$/i;
@@ -40,11 +53,14 @@ export interface AutoConfig {
   perPeriod: number;
   /** Workspaces another runner of ours already works: two would list a product twice. */
   elsewhere?: string[];
+  /** Browsers an admin's own workspace may have open at once, each on a different directory. A customer has one. */
+  lanes?: number;
 }
 export const autoFromEnv = (env: NodeJS.ProcessEnv = process.env): AutoConfig => ({
   runnerKey: env.SUBMITFLEET_RUNNER_KEY || undefined,
   perPeriod: Math.max(0, Math.floor(Number(env.SUBMITFLEET_AUTO_PER_PERIOD ?? 100))) || 0,
   elsewhere: (env.SUBMITFLEET_AUTO_ELSEWHERE ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+  lanes: Math.max(1, Math.min(12, Math.floor(Number(env.SUBMITFLEET_AUTO_LANES ?? 3)) || 3)),
 });
 
 export interface FinishInput {
@@ -132,20 +148,32 @@ export class Auto {
 
   // ── The worker's side ──
 
+  /** The newest engine a worker has asked with: what the overview calls "still to be tried" depends on it. */
+  private engine = 1;
+  private async newest(): Promise<number> {
+    const ran = Number((await one<{ e: number }>(this.db, 'SELECT MAX(engine) AS e FROM auto_runs'))?.e ?? 1);
+    return Math.max(this.engine, ran);
+  }
+
   /** One submission to do next, for the workspace that has waited longest, or null. */
   async claim(worker: string, engine = 1): Promise<{ run_id: string; intent_id: string; workspace_id: string; mailbox: string; recipe: unknown; account: { email: string; username: string | null } | null } | null> {
     const now = nowIso(this.now);
+    this.engine = Math.max(this.engine, engine);
     // A worker that died leaves its run open. It may have sent the form, so it is never tried again.
     await run(this.db, "UPDATE auto_runs SET status = 'unconfirmed', reason = 'the browser session ended early', finished_at = ?, view_url = NULL WHERE status = 'running' AND lease_expires_at < ?", now, now);
-    const waiting = await all<{ workspace_id: string; mailbox: string }>(
+    const waiting = await all<{ workspace_id: string; mailbox: string; running: number }>(
       this.db,
-      `SELECT s.workspace_id, s.mailbox FROM auto_settings s JOIN workspaces w ON w.id = s.workspace_id
-       WHERE s.enabled = 1 AND w.paused = 0 AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.workspace_id = s.workspace_id AND r.status = 'running')
+      `SELECT s.workspace_id, s.mailbox, (SELECT COUNT(*) FROM auto_runs r WHERE r.workspace_id = s.workspace_id AND r.status = 'running') AS running
+       FROM auto_settings s JOIN workspaces w ON w.id = s.workspace_id
+       WHERE s.enabled = 1 AND w.paused = 0
        ORDER BY COALESCE((SELECT MAX(started_at) FROM auto_runs r WHERE r.workspace_id = s.workspace_id), '') LIMIT 50`,
     );
     for (const w of waiting) {
       if (this.config.elsewhere?.includes(w.workspace_id) || !(await this.billing().isPro(w.workspace_id))) continue;
-      if ((await this.used(w.workspace_id)) >= this.config.perPeriod && !(await this.billing().isAdmin(w.workspace_id))) continue;
+      const admin = await this.billing().isAdmin(w.workspace_id);
+      // A customer's sign-ins live in one browser. Our own workspace has thousands to file, so it gets several.
+      if (Number(w.running) >= (admin ? (this.config.lanes ?? 3) : 1)) continue;
+      if (!admin && (await this.used(w.workspace_id)) >= this.config.perPeriod) continue;
       const rows = await all<{ id: string; campaign_id: string; destination_id: string; submission_url: string | null; outlook: string | null; recipe_json: string | null }>(
         this.db,
         `SELECT i.id, i.campaign_id, i.destination_id, d.submission_url, m.outlook, m.recipe_json
@@ -153,18 +181,20 @@ export class Auto {
          LEFT JOIN directory_memory m ON m.destination_id = d.id
          WHERE i.workspace_id = ? AND i.state = 'needs_human' AND i.mode = 'assisted' AND c.status = 'running'
            AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid'
-           AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id AND NOT (r.status = 'needs_human' AND r.engine < ?))
-           AND (m.outlook IS NULL OR m.outlook_at < ? OR m.outlook NOT IN ('captcha', 'sso', 'paid', 'no_form', 'blocked', 'community'))
-         ORDER BY (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 40`,
-        w.workspace_id, engine, this.ago(OUTLOOK_DAYS),
+           AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id AND NOT ${again('r')})
+           -- Two browsers on one directory would both make the customer's account there.
+           AND NOT EXISTS (SELECT 1 FROM auto_runs x WHERE x.workspace_id = i.workspace_id AND x.destination_id = i.destination_id AND x.status = 'running')
+           AND (m.outlook IS NULL OR m.outlook_at < ? OR m.outlook NOT IN (${SQL_BAD}) OR (m.engine < ? AND m.outlook IN (${SQL_REOPEN})))
+         ORDER BY (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 60`,
+        w.workspace_id, engine, engine, this.ago(OUTLOOK_DAYS), engine,
       );
       for (const i of rows) {
         const url = https(i.submission_url);
         if (!url || COMMUNITY.test(url.hostname)) continue;
-        // Stopped before anything was sent, by a worker that knew less: this try takes that one's place.
-        await run(this.db, "DELETE FROM auto_runs WHERE intent_id = ? AND status = 'needs_human' AND engine < ?", i.id, engine);
+        // An older engine's try that a newer one may repeat: this try takes its place.
+        await run(this.db, `DELETE FROM auto_runs WHERE intent_id = ? AND ${again('auto_runs')}`, i.id, engine, engine);
         const id = newId('run');
-        // The unique index on intent_id settles two workers reaching for the same one.
+        // The unique indexes settle two workers reaching for the same submission, or the same directory.
         const n = await run(this.db, `INSERT INTO auto_runs (id, workspace_id, campaign_id, intent_id, destination_id, status, worker, engine, lease_expires_at, started_at)
           VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING`, id, w.workspace_id, i.campaign_id, i.id, i.destination_id, worker, engine, new Date(this.now() + LEASE_MS).toISOString(), now);
         if (!n) continue;
@@ -175,8 +205,52 @@ export class Auto {
     return null;
   }
 
+  /**
+   * The workspace at a glance. With automatic submission on, a prepared submission is not waiting for its
+   * owner: it is in line for a browser, being filed, sent, or closed because the directory cannot be filed
+   * automatically (and then it says why).
+   */
+  async overview(ws: string) {
+    const s = await one<{ enabled: number }>(this.db, 'SELECT enabled FROM auto_settings WHERE workspace_id = ?', ws);
+    const on = Boolean(s?.enabled) && Boolean(this.config.runnerKey) && !this.config.elsewhere?.includes(ws) && (await this.billing().isPro(ws));
+    const e = await this.newest();
+    const rows = await all<{ state: string; mode: string; campaign: string; run: string | null; again: number; paid: number; shut: string | null; reason: string | null; n: number }>(
+      this.db,
+      `SELECT i.state, i.mode, c.status AS campaign, r.status AS run, (r.id IS NULL OR ${again('r')}) AS again,
+         (d.submission_url IS NULL OR d.fee_status = 'paid') AS paid,
+         CASE WHEN m.outlook IN (${SQL_BAD}) AND m.outlook_at >= ? AND NOT (m.engine < ? AND m.outlook IN (${SQL_REOPEN})) THEN m.outlook END AS shut,
+         CASE WHEN r.status IN ('needs_human', 'failed', 'skipped') THEN r.reason END AS reason, COUNT(*) AS n
+       FROM intents i JOIN campaigns c ON c.id = i.campaign_id JOIN destinations d ON d.id = i.destination_id
+       LEFT JOIN auto_runs r ON r.intent_id = i.id LEFT JOIN directory_memory m ON m.destination_id = d.id
+       WHERE i.workspace_id = ? GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`,
+      e, e, this.ago(OUTLOOK_DAYS), e, ws,
+    );
+    const out = { automatic: on, waiting: 0, queued: 0, working: 0, sent: 0, held: 0, closed: 0, submitted: 0, live: 0, total: 0, closed_why: [] as Array<{ why: string; n: number }> };
+    const why = new Map<string, number>();
+    for (const r of rows) {
+      const n = Number(r.n);
+      out.total += n;
+      if (r.state === 'published_verified') { out.live += n; continue; }
+      if (['submitted', 'scheduled', 'under_review'].includes(r.state)) { out.submitted += n; continue; }
+      if (r.state === 'uncertain') { out.sent += n; continue; }
+      if (r.state !== 'needs_human') continue;
+      if (!on || r.mode !== 'assisted') { out.waiting += n; continue; }
+      if (r.run === 'running') out.working += n;
+      else if (r.run === 'unconfirmed' && !r.again) out.sent += n;
+      else if (r.campaign !== 'running') out.held += n;
+      else if (!r.paid && r.again && !r.shut) out.queued += n;
+      else {
+        out.closed += n;
+        const k = (r.paid || r.shut === 'paid' ? CLOSED.paid : r.shut ? CLOSED[r.shut as Outlook] ?? r.shut : null) ?? plain(r.reason);
+        why.set(k, (why.get(k) ?? 0) + n);
+      }
+    }
+    out.closed_why = [...why].map(([w, n]) => ({ why: w, n })).sort((a, b) => b.n - a.n).slice(0, 12);
+    return out;
+  }
+
   private async open(runId: string) {
-    const r = await one<{ id: string; workspace_id: string; intent_id: string; destination_id: string }>(this.db, "SELECT id, workspace_id, intent_id, destination_id FROM auto_runs WHERE id = ? AND status = 'running'", runId);
+    const r = await one<{ id: string; workspace_id: string; intent_id: string; destination_id: string; engine: number }>(this.db, "SELECT id, workspace_id, intent_id, destination_id, engine FROM auto_runs WHERE id = ? AND status = 'running'", runId);
     if (!r) throw new SubmitFleetError('not_found', 'run');
     return r;
   }
@@ -207,9 +281,11 @@ export class Auto {
     const n = await run(this.db, "UPDATE auto_runs SET status = ?, reason = ?, listing_url = ?, confirmation = ?, view_url = NULL, finished_at = ? WHERE id = ? AND status = 'running'", status, reason, listing, confirmation, now, runId);
     if (!n) throw new SubmitFleetError('not_found', 'run');
     if (f.outlook || f.recipe || status === 'submitted') {
-      await run(this.db, `INSERT INTO directory_memory (destination_id, outlook, outlook_at, recipe_json) VALUES (?, ?, ?, ?)
-        ON CONFLICT (destination_id) DO UPDATE SET outlook = COALESCE(excluded.outlook, outlook), outlook_at = CASE WHEN excluded.outlook IS NULL THEN outlook_at ELSE excluded.outlook_at END, recipe_json = COALESCE(excluded.recipe_json, recipe_json)`,
-        r.destination_id, status === 'submitted' ? 'works' : (f.outlook ?? null), now, f.recipe ? JSON.stringify(f.recipe) : null);
+      // Which engine saw it: one that has learned more since may open the directory again.
+      await run(this.db, `INSERT INTO directory_memory (destination_id, outlook, outlook_at, recipe_json, engine) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (destination_id) DO UPDATE SET outlook = COALESCE(excluded.outlook, outlook), outlook_at = CASE WHEN excluded.outlook IS NULL THEN outlook_at ELSE excluded.outlook_at END,
+          engine = CASE WHEN excluded.outlook IS NULL THEN engine ELSE excluded.engine END, recipe_json = COALESCE(excluded.recipe_json, recipe_json)`,
+        r.destination_id, status === 'submitted' ? 'works' : (f.outlook ?? null), now, f.recipe ? JSON.stringify(f.recipe) : null, Number(r.engine) || 1);
     }
     if (f.account?.email) {
       await run(this.db, `INSERT INTO directory_accounts (workspace_id, destination_id, email, username, created_at) VALUES (?, ?, ?, ?, ?)
@@ -242,3 +318,25 @@ export class Auto {
 }
 
 export const isBad = (o: Outlook) => BAD.includes(o);
+
+/** Why a directory is closed to automatic submission, in the owner's words. */
+const CLOSED: Partial<Record<Outlook, string>> = {
+  paid: 'only paid listings',
+  sso: 'signs in with Google or GitHub only',
+  captcha: 'a CAPTCHA we could not pass',
+  no_form: 'no submission form found',
+  blocked: 'the site refuses automated browsers',
+  community: 'a community, left to people',
+};
+/** A run's reason without the part that differs from form to form, so the same kind of stop counts together. */
+const KINDS: Array<[RegExp, string]> = [
+  [/^the form asks for\b/, 'the form asks for something the profile does not have'],
+  [/^sign-up asks for\b/, 'sign-up asks for something the profile does not have'],
+  [/^the form refused it\b/, 'the form refused what was sent'],
+  [/^could not finish signing in\b/, 'could not finish signing in'],
+  [/^browser trouble\b/, 'the site did not load'],
+];
+const plain = (reason: string | null) => {
+  const r = reason ?? 'not filed';
+  return (KINDS.find(([re]) => re.test(r))?.[1] ?? r).slice(0, 80);
+};

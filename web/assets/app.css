@@ -24,6 +24,8 @@ body.app { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .crumbs a { color: var(--muted); text-decoration: none; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+@media (max-width: 1000px) { .grid4 { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 820px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
 .stack > * + * { margin-top: 14px; }
 .section-title { font-size: 15px; font-weight: 700; margin: 26px 0 12px; }

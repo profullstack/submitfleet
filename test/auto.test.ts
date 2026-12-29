@@ -61,16 +61,21 @@ describe('automatic submission', () => {
     expect(x.mailbox).not.toBe(y.mailbox);
     expect(x.fields.find((f: any) => f.key === 'name').value).toBe(`Acme ${x.workspace_id}`);
   });
-  it('hands out again, to a newer engine only, what stopped before anything was sent', async () => {
+  it('hands out again, to a newer engine only, what stopped or broke before anything was sent', async () => {
     const a = await customer('a', 3);
     await h.fleet.auto.set(a, true, true);
     const ended: Record<string, string> = {};
     for (const status of ['needs_human', 'unconfirmed', 'failed']) { const j = await claim(); ended[status] = j.intent_id; await worker(`/runs/${j.run_id}/finish`, { status, reason: 'x' }); }
     h.fleet.auto.config.perPeriod = 9;
     expect(await claim()).toBeNull();
-    const again = (await worker('/claim', { worker: 'w2', engine: 2 })).body.job;
-    expect(again.intent_id).toBe(ended.needs_human);
-    await worker(`/runs/${again.run_id}/finish`, { status: 'needs_human', reason: 'still' });
+    const again = [];
+    for (let i = 0; i < 2; i++) {
+      const j = (await worker('/claim', { worker: 'w2', engine: 2 })).body.job;
+      again.push(j.intent_id);
+      await worker(`/runs/${j.run_id}/finish`, { status: 'needs_human', reason: 'still' });
+    }
+    // The form that may have arrived is not sent a second time by an engine that reads its answer no better.
+    expect(new Set(again)).toEqual(new Set([ended.needs_human, ended.failed]));
     expect((await worker('/claim', { worker: 'w2', engine: 2 })).body.job).toBeNull();
     expect((await one<{ n: number }>(h.fleet.db, 'SELECT COUNT(*) AS n FROM auto_runs'))!.n).toBe(3);
   });
@@ -170,5 +175,56 @@ describe('automatic submission', () => {
     h.fleet.auto.config.elsewhere = ['a'];
     expect(await claim()).toBeNull();
     expect((await h.fleet.auto.status('a')).elsewhere).toBe(true);
+  });
+  it('an admin workspace gets several browsers, never two on one directory', async () => {
+    const a = await customer('a', 4);
+    await h.fleet.auto.set(a, true, true);
+    h.fleet.billing.config.admins = ['u_a'];
+    const jobs = [await claim(), await claim(), await claim()];
+    expect(jobs.every(Boolean)).toBe(true);
+    expect(new Set(jobs.map((j) => j.destination.slug)).size).toBe(3);
+    // Three at once by default, however many are left.
+    expect(await claim()).toBeNull();
+  });
+  it('a newer engine opens a directory an older one found shut, and takes one second look at a form that was never confirmed', async () => {
+    const a = await customer('a', 2);
+    await h.fleet.auto.set(a, true, true);
+    const first = await claim();
+    await worker(`/runs/${first.run_id}/finish`, { status: 'needs_human', reason: 'CAPTCHA on the form', outlook: 'captcha' });
+    const second = await claim();
+    await worker(`/runs/${second.run_id}/finish`, { status: 'unconfirmed', reason: 'the form was sent, but the site said nothing' });
+    expect(await claim()).toBeNull();
+    const at = async (engine: number) => (await worker('/claim', { worker: 'w1', engine })).body.job;
+    // An engine that knows no more than the one that stopped gets nothing.
+    expect(await at(1)).toBeNull();
+    const again = [];
+    for (let i = 0; i < 2; i++) {
+      const j = await at(5);
+      again.push(j);
+      await worker(`/runs/${j.run_id}/finish`, j.intent_id === first.intent_id ? { status: 'needs_human', reason: 'CAPTCHA on the form', outlook: 'captcha' } : { status: 'unconfirmed', reason: 'the form was sent, but the site said nothing' });
+    }
+    expect(new Set(again.map((j) => j.intent_id))).toEqual(new Set([first.intent_id, second.intent_id]));
+    // Seen by engine 5 now: neither is handed to it, or to a later one for the form that may have arrived twice.
+    expect(await at(5)).toBeNull();
+    const later = await at(6);
+    expect(later?.intent_id).toBe(first.intent_id);
+  });
+  it('the overview says what is in line, sent, closed and submitted, and asks nothing of an owner with it on', async () => {
+    const a = await customer('a', 4);
+    expect(await h.fleet.auto.overview('a')).toMatchObject({ automatic: false, waiting: 4, queued: 0 });
+    await h.fleet.auto.set(a, true, true);
+    expect(await h.fleet.auto.overview('a')).toMatchObject({ automatic: true, waiting: 0, queued: 4, total: 4 });
+    const one_ = await claim();
+    expect(await h.fleet.auto.overview('a')).toMatchObject({ working: 1, queued: 3 });
+    await worker(`/runs/${one_.run_id}/finish`, { status: 'submitted', confirmation: 'Thanks, your tool was submitted.' });
+    const two = await claim();
+    await worker(`/runs/${two.run_id}/finish`, { status: 'unconfirmed', reason: 'the form was sent, but the site said nothing' });
+    const three = await claim();
+    await worker(`/runs/${three.run_id}/finish`, { status: 'needs_human', reason: 'only signs in with Google, GitHub or similar', outlook: 'sso' });
+    const o = await h.fleet.auto.overview('a');
+    expect(o).toMatchObject({ waiting: 0, submitted: 1, sent: 1, closed: 1, queued: 1, working: 0 });
+    expect(o.closed_why).toEqual([{ why: 'signs in with Google or GitHub only', n: 1 }]);
+    const r = await app.request('/api/v1/overview');
+    expect(r.status).toBe(401);
   });
 });

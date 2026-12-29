@@ -538,4 +538,14 @@ UPDATE directory_memory SET outlook = 'unclear', recipe_json = NULL WHERE destin
 
 UPDATE auto_runs SET status = 'needs_human', reason = 'a picture was too large to send' WHERE status = 'failed' AND reason LIKE '%command is too long%'`,
   },
+  {
+    // Several browsers for one workspace, never two on one directory; and which engine a directory's outlook came
+    // from, so a worker that has learned more since may open it again.
+    version: 14,
+    sql: `DROP INDEX IF EXISTS auto_runs_one_at_a_time;
+
+CREATE UNIQUE INDEX IF NOT EXISTS auto_runs_one_per_directory ON auto_runs (workspace_id, destination_id) WHERE status = 'running';
+
+ALTER TABLE directory_memory ADD COLUMN engine INTEGER NOT NULL DEFAULT 1`,
+  },
 ];

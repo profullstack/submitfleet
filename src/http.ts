@@ -248,6 +248,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   };
   api.get('/plan', async (c) => c.json({ ...(await fleet.rewards.plan((await person(c)).id)), ...(await fleet.billing.status(A(c).workspaceId)) }));
   api.get('/auto', async (c) => c.json(await fleet.auto.status(A(c).workspaceId)));
+  // The whole workspace in a few numbers: what is in line, filed, live, and what is left for a person.
+  api.get('/overview', async (c) => c.json(await fleet.auto.overview(A(c).workspaceId)));
   api.put('/auto', async (c) => {
     const b = await body(c, z.object({ enabled: z.boolean(), consent: z.boolean().optional() }));
     return c.json(await fleet.auto.set(A(c), b.enabled, b.consent === true));
