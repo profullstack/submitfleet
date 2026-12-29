@@ -79,12 +79,14 @@ describe('reading a site', () => {
     expect(verdict(home, null, null).directory).toBe(false);
   });
   it('reads a page of unclosed anchors and scripts in bounded time', () => {
-    const bad = `<script>${'x'.repeat(50_000)}` + '<a href="/x">'.repeat(60_000);
+    const bad = '<a href="/x">'.repeat(60_000);
     const t = Date.now();
-    expect(pageLinks(bad, 'https://bad.example/').length).toBeLessThanOrEqual(4000);
-    visibleText(bad);
+    expect(pageLinks(bad, 'https://bad.example/').length).toBe(4000);
+    expect(visibleText(`<script>${'x'.repeat(50_000)}${bad}`)).toBe('');
+    expect(visibleText(`${'<style>a{}</style><p>hi</p>'.repeat(20_000)}`).startsWith('hi hi')).toBe(true);
     analyzeHome(bad, 'https://bad.example/');
-    expect(Date.now() - t).toBeLessThan(3000);
+    analyzeSubmit(bad, 'https://bad.example/');
+    expect(Date.now() - t).toBeLessThan(1500);
   });
   it('pulls addresses out of a README', () => {
     expect(textUrls('- [Dir](https://dir.example/submit), and https://other.example. Also <https://third.example/a?b=1>')).toEqual(['https://dir.example/submit', 'https://other.example', 'https://third.example/a?b=1']);

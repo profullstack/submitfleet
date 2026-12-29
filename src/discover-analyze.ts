@@ -30,18 +30,21 @@ export const hostOf = (h: string) => h.toLowerCase().replace(/^www\./, '').repla
 /** Removes <script>…</script> and the like by position, so an unclosed one ends the text instead of stalling on it. */
 function dropBlocks(html: string): string {
   const low = html.toLowerCase();
+  const names = ['script', 'style', 'noscript', 'svg', 'template'];
+  // Where each kind next opens. Found once and moved forward: a kind the page does not have is searched for once.
+  const next = names.map((n) => low.indexOf(`<${n}`));
   let out = '';
   let at = 0;
   for (;;) {
-    let first = -1;
-    let name = '';
-    for (const n of ['script', 'style', 'noscript', 'svg', 'template']) {
-      const i = low.indexOf(`<${n}`, at);
-      if (i >= 0 && (first < 0 || i < first)) [first, name] = [i, n];
+    let k = -1;
+    for (let i = 0; i < names.length; i++) {
+      if (next[i]! >= 0 && next[i]! < at) next[i] = low.indexOf(`<${names[i]}`, at);
+      if (next[i]! >= 0 && (k < 0 || next[i]! < next[k]!)) k = i;
     }
-    if (first < 0) return out + html.slice(at);
+    if (k < 0) return out + html.slice(at);
+    const first = next[k]!;
     out += `${html.slice(at, first)} `;
-    const close = low.indexOf(`</${name}`, first);
+    const close = low.indexOf(`</${names[k]}`, first);
     if (close < 0) return out;
     const gt = low.indexOf('>', close);
     at = gt < 0 ? html.length : gt + 1;
@@ -87,8 +90,10 @@ export function pageLinks(html: string, base: string): Link[] {
       continue;
     }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
-    const close = low.indexOf('</a', end);
-    const inner = doc.slice(end + 1, close < 0 || close - end > ANCHOR ? end + 1 + ANCHOR : close);
+    // The closing tag is looked for inside the window only: searching the rest of the page for one that is not
+    // there, once per anchor, is the quadratic cost this function exists to avoid.
+    const close = low.slice(end + 1, end + 1 + ANCHOR).indexOf('</a');
+    const inner = doc.slice(end + 1, end + 1 + (close < 0 ? ANCHOR : close));
     const imgTag = /<img\b[^>]*>/i.exec(inner)?.[0] ?? '';
     const img = imgTag ? `${attr(imgTag, 'src')} ${attr(imgTag, 'alt')} ${attr(imgTag, 'title')}`.trim() : '';
     const text = (visibleText(inner) || attr(tag, 'aria-label') || attr(tag, 'title') || (imgTag ? attr(imgTag, 'alt') : '')).slice(0, 160);
