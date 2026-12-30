@@ -189,6 +189,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   mountWeb(app, fleet, { mailer: opts.mailer ?? (async () => {}), publicOrigin: opts.publicOrigin });
 
   // ── MCP over Streamable HTTP (stateless: one server per request) ──
+  // Somebody opened the address in a browser: show how to connect a chat app, not a bare 401.
+  app.get('/mcp', async (c, next) => ((c.req.header('accept') ?? '').includes('text/html') ? c.redirect('/docs#chat') : next()));
   app.all('/mcp', originGuard, auth, async (c) => {
     const server = buildMcpServer(fleet, c.get('actor'));
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

@@ -302,6 +302,10 @@ describe('signing in from ChatGPT and Claude', () => {
     app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }) });
 
   it('walks from a 401 to a working tool list', async () => {
+    // A person who opens the address gets the instructions; a program gets the 401 it needs.
+    const person = await app.request('/mcp', { headers: { accept: 'text/html,application/xhtml+xml' } });
+    expect([person.status, person.headers.get('location')]).toEqual([302, '/docs#chat']);
+    expect((await app.request('/mcp', { headers: { accept: 'text/event-stream' } })).status).toBe(401);
     const refused = await mcp();
     expect(refused.status).toBe(401);
     const url = /resource_metadata="([^"]+)"/.exec(refused.headers.get('www-authenticate') ?? '')![1]!;
