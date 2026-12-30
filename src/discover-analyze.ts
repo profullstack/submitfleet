@@ -156,6 +156,8 @@ export interface HomeSignals {
   reasons: string[];
   /** Links to other hosts. */
   outbound: Link[];
+  /** The site's own pages for the things it lists (/tool/x), in page order: the newest usually come first. */
+  listings: string[];
   /** A bot wall or challenge page instead of the site. */
   wall: boolean;
   /** Almost nothing in the HTML: the page is drawn by JavaScript. */
@@ -216,10 +218,13 @@ export function analyzeHome(page: string, pageUrl: string): HomeSignals {
   const outbound = links.filter((l) => l.host !== here && !l.host.endsWith(`.${here}`) && !here.endsWith(`.${l.host}`));
   const outHosts = new Set(outbound.filter((l) => !ignoredHost(l.host)).map((l) => l.host));
   const detail = new Map<string, number>();
+  const listings = new Set<string>();
   for (const l of links) {
     if (l.host !== here) continue;
     const p = new URL(l.url).pathname;
-    if (DETAIL.test(p)) detail.set(p.split('/')[1]!, (detail.get(p.split('/')[1]!) ?? 0) + 1);
+    if (!DETAIL.test(p)) continue;
+    detail.set(p.split('/')[1]!, (detail.get(p.split('/')[1]!) ?? 0) + 1);
+    if (!SUBMIT_PATH.test(p)) listings.add(l.url.replace(/#.*$/, ''));
   }
   const grid = Math.max(0, ...detail.values());
   if (grid >= 8) {
@@ -236,7 +241,7 @@ export function analyzeHome(page: string, pageUrl: string): HomeSignals {
     score += 1;
     reasons.push('name');
   }
-  return { title, site_name, description, submit, score, reasons, outbound, wall: isWall(html, text), empty: links.length < 3 && text.length < 300 };
+  return { title, site_name, description, submit, score, reasons, outbound, listings: [...listings].slice(0, 60), wall: isWall(html, text), empty: links.length < 3 && text.length < 300 };
 }
 
 // ── The submit page ──────────────────────────────────────────────────────────

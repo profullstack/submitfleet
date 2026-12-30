@@ -11,7 +11,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** A short hour for the axis: "7 AM" where the reader's clock has AM and PM, "07:00" where it does not. */
 const shortHour = new Intl.DateTimeFormat(undefined, { hour: 'numeric' });
 const axisHour = (date) => (shortHour.formatToParts(date).some((p) => p.type === 'dayPeriod') ? shortHour.format(date) : hourFmt.format(date));
-const JOB = { catalog: 'Re-read the directories we list', lists: 'Read pages that list directories', read: 'Read sites waiting in line', 'top-up': 'Queue new directories for our own products' };
+const JOB = { catalog: 'Line up directories added to the catalog', lists: 'Read pages that list directories', read: 'Read sites waiting in line', nichedb: 'Read new products on NicheDB', revisit: 'Re-read known directories for new listings', 'top-up': 'Queue new directories for our own products' };
 
 function el(tag, attrs = {}, ...kids) {
   const node = tag === 'svg' || attrs.svg ? document.createElementNS(SVG, tag) : document.createElement(tag);
@@ -156,6 +156,8 @@ function draw() {
   setText('d-waiting', fmt(d.discovery.waiting));
   setText('d-not', fmt(d.discovery.not_directories));
   setText('d-unreachable', fmt(d.discovery.unreachable));
+  setText('d-known', fmt(d.discovery.directories));
+  setText('d-again', fmt(d.discovery.revisited_last_day));
   rows('sources-body', d.discovery.sources, (r) => [r.source, fmt(r.read), fmt(r.directories), fmt(r.waiting)], 'No leads yet.');
   rows('jobs-body', d.discovery.jobs, (j) => [`${JOB[j.name] ?? j.name}${j.failing ? ' (failing)' : ''}`, j.running ? 'running now' : ago(j.last_ok, now), j.running ? '–' : until(j.next, now)], 'The crawler is not running in this process.');
 

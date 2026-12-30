@@ -135,14 +135,22 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   app.get('/api/v1/daemon', async (c) => c.json(await fleet.discoveryStatus(), 200, { 'cache-control': 'no-store' }));
   // What /status shows, as JSON: counts, directory names and times. No customer, product or workspace.
   app.get('/api/v1/status', async (c) => c.json(await fleet.publicStatus(), 200, { 'cache-control': 'public, max-age=10', 'access-control-allow-origin': '*' }));
+  // The catalog as public facts: ?after=<next> pages through it, ?since=<ISO time> is what changed. NicheDB reads it.
+  app.get('/api/v1/directories', async (c) =>
+    c.json(await fleet.discovery.publicDirectories({ after: c.req.query('after'), since: c.req.query('since'), limit: Number(c.req.query('limit') ?? 200) }), 200, { 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' }),
+  );
   // Directories handed in by anyone, one address or thousands: JSON { urls: [...] } or plain text, one per line. No account.
   app.post('/api/v1/submit', async (c) => {
     if (!allow(`submit:${clientIp(c)}`, 60, 10 * 60_000)) throw new SubmitFleetError('rate_limited', 'too many submissions; wait a few minutes, or send up to 5,000 addresses in one');
     if (Number(c.req.header('content-length') ?? 0) > 2_000_000) throw new SubmitFleetError('invalid_request', 'send at most 5,000 addresses at a time');
     const plain = (c.req.header('content-type') ?? '').startsWith('text/plain');
-    const urls = plain ? (await c.req.text()).split(/\r?\n/).map((l) => l.trim().slice(0, 2000)).filter(Boolean) : (await body(c, z.object({ urls: z.array(z.string().max(2000)) }))).urls;
+    let from: 'pitbot' | undefined;
+    const urls = plain ? (await c.req.text()).split(/\r?\n/).map((l) => l.trim().slice(0, 2000)).filter(Boolean) : await body(c, z.object({ urls: z.array(z.string().max(2000)), via: z.string().max(50).optional() })).then((b) => {
+          if (b.via === 'pitbot') from = 'pitbot';
+          return b.urls;
+        });
     if (!urls.length || urls.length > SUBMIT_MAX) throw new SubmitFleetError('invalid_request', `send between 1 and ${SUBMIT_MAX} addresses`);
-    return c.json(await fleet.discovery.submit(urls, { via: 'submit page' }), 202);
+    return c.json(await fleet.discovery.submit(urls, from ? { source: from, via: 'pit.world' } : { via: 'submit page' }), 202);
   });
   app.get('/readyz', async (c) => {
     const checks = await fleet.doctor();

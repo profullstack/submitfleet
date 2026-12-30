@@ -16,7 +16,7 @@
 <header class="site-nav">
   <div class="wrap">
     <a class="brand" href="/"><img src="/assets/icon.svg" alt=""> SubmitFleet</a>
-    <nav><a class="link" href="/login">Sign in</a><a class="btn primary" href="/signup">Get started</a></nav>
+    <nav><a class="link" href="/submit">Submit a directory</a><a class="link" href="/login">Sign in</a><a class="btn primary" href="/signup">Get started</a></nav>
   </div>
 </header>
 <main class="wrap status">
@@ -52,11 +52,13 @@
   <div class="st-two">
     <section class="st-block">
       <h2>Discovery <span class="st-tag" id="d-state"></span></h2>
-      <p class="muted">A crawler that reads a site's home page and its submit page, and adds the ones that take listings. <a href="/docs#discovery">How it works, and how to keep it out</a>.</p>
+      <p class="muted">A crawler that runs around the clock. It reads a site's home page and its submit page and adds the ones that take listings. <a href="/docs#discovery">How it works, and how to keep it out</a>.</p>
       <dl class="st-facts">
         <div><dt>Read in the last hour</dt><dd id="d-hour">–</dd></div>
         <div><dt>Read in all</dt><dd id="d-read">–</dd></div>
         <div><dt>Waiting to be read</dt><dd id="d-waiting">–</dd></div>
+        <div><dt>Known directories, read again as they list new products</dt><dd id="d-known">–</dd></div>
+        <div><dt>Read again in the last 24 hours</dt><dd id="d-again">–</dd></div>
         <div><dt>Turned out not to be directories</dt><dd id="d-not">–</dd></div>
         <div><dt>Unreachable or closed to crawlers</dt><dd id="d-unreachable">–</dd></div>
       </dl>

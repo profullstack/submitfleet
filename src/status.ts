@@ -27,6 +27,10 @@ export interface PublicStatus {
     read_last_hour: number;
     not_directories: number;
     unreachable: number;
+    /** Known directories, how many were read again in the last day, and how many are due now. */
+    directories: number;
+    revisited_last_day: number;
+    revisits_due: number;
     sources: Array<{ source: string; waiting: number; read: number; directories: number }>;
     jobs: Array<{ name: string; running: boolean; last_ok: string | null; next: string | null; failing: boolean }>;
   };
@@ -56,7 +60,7 @@ const OUTCOME: Record<string, string> = {
   skipped: 'Paid listings only',
   running: 'Being filed now',
 };
-const SOURCE: Record<string, string> = { product: 'Listed products', badge: 'Badges on listed products', seed: 'List pages', link: 'Links between directories', domains: 'Domain rankings', search: 'Web search', submitted: 'Handed in by people', catalog: 'Our catalog' };
+const SOURCE: Record<string, string> = { product: 'Listed products', badge: 'Badges on listed products', seed: 'List pages', link: 'Links between directories', domains: 'Domain rankings', search: 'Web search', submitted: 'Handed in by people', pitbot: "pit.world's crawler", nichedb: 'NicheDB products and companies', catalog: 'Our catalog' };
 
 export async function publicStatus(db: Db, discovery: Discovery, daemon: { status(): Promise<Record<string, unknown>> } | null, now: number = Date.now()): Promise<PublicStatus> {
   const iso = (t: number) => new Date(t).toISOString();
@@ -90,11 +94,11 @@ export async function publicStatus(db: Db, discovery: Discovery, daemon: { statu
   const tasks = ((await daemon?.status().catch(() => null))?.tasks ?? []) as Array<{ name: string; running?: number; lastOk?: number | null; nextAt?: number | null; fails?: number }>;
   const jobs = tasks.map((t) => ({ name: t.name, running: Number(t.running ?? 0) > 0, last_ok: t.lastOk ? iso(t.lastOk) : null, next: t.nextAt ? iso(t.nextAt) : null, failing: Number(t.fails ?? 0) >= 3 }));
   const readLastHour = await count('SELECT COUNT(*) AS n FROM discovery_hosts WHERE checked_at > ?', lastHour);
-  const readRecently = await count('SELECT COUNT(*) AS n FROM discovery_hosts WHERE checked_at > ?', iso(now - 10 * 60_000));
+  const readRecently = await count('SELECT COUNT(*) AS n FROM discovery_hosts WHERE checked_at > ?', iso(now - 10 * 60_000)) + (await count('SELECT COUNT(*) AS n FROM discovery_hosts WHERE revisited_at > ?', iso(now - 10 * 60_000)));
   const dState: PublicStatus['discovery']['state'] = !daemon ? 'off' : readRecently > 0 || q.waiting === 0 ? 'reading' : 'stalled';
   const sources = (await all<{ source: string; waiting: number; done: number; directories: number }>(
     db,
-    "SELECT source, SUM(state = 'new') AS waiting, SUM(state <> 'new') AS done, SUM(state = 'directory') AS directories FROM discovery_hosts WHERE role = 'candidate' GROUP BY 1",
+    "SELECT source, SUM(state = 'new') AS waiting, SUM(state <> 'new') AS done, SUM(state = 'directory') AS directories FROM discovery_hosts WHERE role = 'candidate' OR source = 'nichedb' GROUP BY 1",
   ))
     .map((r) => ({ source: SOURCE[r.source] ?? r.source, waiting: Number(r.waiting), read: Number(r.done), directories: Number(r.directories) }))
     .sort((a, b) => b.directories - a.directories || b.waiting - a.waiting);
@@ -131,7 +135,7 @@ export async function publicStatus(db: Db, discovery: Discovery, daemon: { statu
     state,
     summary: `${parts.join('; ')}.`,
     catalog: { total: c.total, free: c.free, badge: c.badge, automated: c.automated, likely: c.likely, discovered: c.discovered, discovered_last_day: series.reduce((a, h) => a + h.added, 0), discovered_last_hour: await count('SELECT COUNT(*) AS n FROM destinations WHERE discovered_at > ?', lastHour) },
-    discovery: { state: dState, hosts: q.hosts, waiting: q.waiting, waiting_candidates: q.waiting_candidates, read: q.read, read_last_day: series.reduce((a, h) => a + h.read, 0), read_last_hour: readLastHour, not_directories: q.not_directories, unreachable: q.unreachable, sources, jobs },
+    discovery: { state: dState, hosts: q.hosts, waiting: q.waiting, waiting_candidates: q.waiting_candidates, read: q.read, read_last_day: series.reduce((a, h) => a + h.read, 0), read_last_hour: readLastHour, not_directories: q.not_directories, unreachable: q.unreachable, directories: q.directories, revisited_last_day: q.revisited_last_day, revisits_due: q.revisits_due, sources, jobs },
     runner: { state: rState, working_now: working, waiting, last_run: lastRun, runs_last_hour: await count("SELECT COUNT(*) AS n FROM auto_runs WHERE started_at > ? AND status <> 'released'", lastHour), confirmed_last_hour: await count("SELECT COUNT(*) AS n FROM auto_runs WHERE started_at > ? AND status = 'submitted'", lastHour), runs_last_day: sum('runs'), confirmed_last_day: sum('confirmed'), outcomes_last_day: outcomes },
     hours: series,
     new_directories: newest.map((d) => ({ name: d.name, domain: d.canonical_domain, free: d.fee_status === 'source_labeled_free' || d.fee_status === 'verified_free', badge: d.badge_program === 'required', likely: d.auto_hint === 'likely', at: d.discovered_at })),

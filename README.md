@@ -26,6 +26,9 @@ Live at https://submitfleet.pwa.pit.world.
   [@profullstack/scraper-daemon](https://github.com/profullstack/scraper-daemon)) reads list pages
   (`catalog/discovery-seeds.json`), the links directories make to each other, and the "Featured on" badges on
   the pages of products a directory lists; `runners/discovery/domains.mjs` feeds it domain rankings in bulk.
+  pit.world's crawler hands over directories it meets on the web at large, and the products on nichedb.dev are
+  read for the badges they wear. `GET /api/v1/directories` serves the result as public JSON; NicheDB carries it.
+  Every known directory is read again, daily while it lists products not seen before, so the crawl runs for good.
   Each candidate costs two page reads (home page, submit page). What reads as a directory is added with a
   guess at whether its form can be filed automatically (`auto_hint`: no CAPTCHA, no Google-only sign-in, a
   listing form) and whether a free listing depends on a badge (`badge_program`). Measured on 660 directories

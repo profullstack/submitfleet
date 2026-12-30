@@ -8,6 +8,8 @@
  *   catalog   every 6 h   every catalog destination gets a queue row (its listed products carry badges)
  *   lists     every 12 h  the bundled list pages: each site they link to becomes a candidate
  *   read      every 20 s  a batch of queued hosts: home page, submit page, verdict, new leads
+ *   revisit   every 1 m   known directories again: their newest listings lead to products, and those to new directories
+ *   nichedb   every 5 m   the newest products and companies on nichedb.dev, then a few older pages
  *   top-up    every 15 m  our own workspaces: new directories go in line for the automatic runner
  *
  * On with SUBMITFLEET_DISCOVERY=on. With REDIS_URL the schedule runs on BullMQ (the site's own
@@ -17,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDaemon, type Daemon } from '@profullstack/scraper-daemon';
-import type { SeedFile } from './discovery.js';
+import type { NichedbItem, SeedFile } from './discovery.js';
 import type { SubmitFleet } from './service.js';
 
 export const DISCOVERY_UA = 'SubmitFleet/0.6 (+https://submitfleet.pwa.pit.world/docs#discovery; reads a home page and a submit page)';
@@ -29,6 +31,10 @@ export interface DiscoveryDaemonOptions {
   concurrency?: number;
   /** List pages read per pass. */
   lists?: number;
+  /** Known directories read again per minute. */
+  revisits?: number;
+  /** Where NicheDB is; empty turns the job off. */
+  nichedb?: string;
   topUp?: boolean;
   log?: (...args: unknown[]) => void;
 }
@@ -41,6 +47,8 @@ export function discoveryFromEnv(env: NodeJS.ProcessEnv = process.env): Discover
     batch: n(env.SUBMITFLEET_DISCOVERY_BATCH, 24, 200),
     concurrency: n(env.SUBMITFLEET_DISCOVERY_CONCURRENCY, 6, 32),
     lists: n(env.SUBMITFLEET_DISCOVERY_LISTS, 5, 50),
+    revisits: n(env.SUBMITFLEET_DISCOVERY_REVISITS, 8, 60),
+    nichedb: env.SUBMITFLEET_NICHEDB_URL,
     topUp: env.SUBMITFLEET_DISCOVERY_TOPUP !== 'off',
   };
 }
@@ -124,6 +132,49 @@ export function startDiscovery(fleet: SubmitFleet, opts: DiscoveryDaemonOptions,
       return { read: rows.length, promoted, leads, ...tally };
     },
   });
+
+  daemon.job({
+    name: 'revisit',
+    every: '1m',
+    timeout: '5m',
+    run: async (ctx) => {
+      const rows = await d.claimRevisits(opts.revisits ?? 8);
+      const done = await Promise.all(rows.map((row) => d.revisit(ctx.fetch, row, ctx.signal)));
+      return { directories: done.length, pages: done.reduce((s, r) => s + r.pages, 0), leads: done.reduce((s, r) => s + r.leads, 0) };
+    },
+  });
+
+  const nichedb = opts.nichedb ?? 'https://nichedb.dev';
+  if (nichedb) {
+    daemon.job({
+      name: 'nichedb',
+      every: '5m',
+      timeout: '4m',
+      run: async (ctx) => {
+        let items = 0;
+        let added = 0;
+        const page = async (collection: string, before?: number) => {
+          const r = await fetch(`${nichedb}/api/v1/items?collection=${collection}&limit=200${before ? `&before=${before}` : ''}`, { headers: { 'user-agent': DISCOVERY_UA }, signal: ctx.signal });
+          if (!r.ok) throw new Error(`nichedb ${collection}: HTTP ${r.status}`);
+          const rows = ((await r.json()) as { items?: NichedbItem[] }).items ?? [];
+          items += rows.length;
+          added += await d.nichedbLeads(rows);
+          return rows;
+        };
+        for (const collection of ['launches', 'saas', 'mcp', 'directory']) {
+          const head = await page(collection);
+          // Then on from where the last pass stopped, until the oldest row; the newest page is read every time.
+          let at = Number(await ctx.state.get(`before:${collection}`)) || head[head.length - 1]?.id;
+          for (let k = 0; at && at > 1 && k < 4; k++) {
+            const rows = await page(collection, at);
+            at = rows.length ? rows[rows.length - 1]!.id : 1;
+            await ctx.state.set(`before:${collection}`, at);
+          }
+        }
+        return { items, added };
+      },
+    });
+  }
 
   if (opts.topUp !== false) {
     daemon.job({
