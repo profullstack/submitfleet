@@ -520,8 +520,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       case 'serve': {
         if (o.unlock) out(await vaultCommand('unlock', o, localVaultCall(fleet, owner)));
-        const loaded = await fleet.loadBundledCatalog();
-        log(`catalog: ${loaded.created} added, ${loaded.updated} refreshed, ${loaded.seeded} reviewed records applied`);
+        const refreshCatalog = async () => {
+          const loaded = await fleet.loadBundledCatalog();
+          log(`catalog: ${loaded.created} added, ${loaded.updated} refreshed, ${loaded.seeded} reviewed records applied`);
+        };
+        // Only a first boot waits for the catalog. A redeploy answers at once and refreshes behind the open port:
+        // on a busy host the refresh takes the better part of a minute, and the site was down for all of it.
+        const firstBoot = (await fleet.catalogStats()).total === 0;
+        if (firstBoot) await refreshCatalog();
         const port = num(o.port, Number(process.env.PORT ?? 8787))!;
         const app = buildApp(fleet, {
           allowedOrigins: (process.env.SUBMITFLEET_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
@@ -531,6 +537,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (!process.env.RESEND_API_KEY) log('RESEND_API_KEY is not set: sign-in emails are printed here instead of sent');
         serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? '127.0.0.1' });
         log(`submitfleet listening on http://${process.env.HOST ?? '127.0.0.1'}:${port}`);
+        // The old catalog still serves if this fails; it must not take the site with it.
+        if (!firstBoot) await refreshCatalog().catch((e) => log(`catalog refresh failed, the one in the database stays: ${String(e?.message ?? e)}`));
         // Customer webhooks: drain the outbox in the background (once per server, never per request).
         fleet.hooks.start();
         // Discovery: finds more places to submit to, as a role of this process (SUBMITFLEET_DISCOVERY=on).
