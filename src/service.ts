@@ -395,9 +395,10 @@ export class SubmitFleet {
           `SELECT d.* FROM destinations d LEFT JOIN directory_memory m ON m.destination_id = d.id
             WHERE d.archived = 0 AND d.disabled = 0 AND m.destination_id IS NULL AND d.auto_hint = 'likely' AND d.discovered_at IS NOT NULL
               AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid' AND d.channel IN ('directory', 'product-launch-site')
-              AND NOT EXISTS (SELECT 1 FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.destination_id = d.id AND c.workspace_id = ?)
+              -- Not planned by anyone yet: a second workspace of ours scouting the same directory is a wasted try.
+              AND NOT EXISTS (SELECT 1 FROM campaign_targets t WHERE t.destination_id = d.id)
             ORDER BY (d.badge_program = 'required') DESC, d.discovered_at LIMIT ?`,
-          wsId, (scoutQueue - waiting) * 3,
+          (scoutQueue - waiting) * 3,
         )).map(catalog.rowToDestination);
         let room = scoutQueue - waiting;
         // A handful of directories per product, so a pass makes a dozen campaigns, not one per directory. A product

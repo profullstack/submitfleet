@@ -189,6 +189,44 @@ describe('our own workspaces', () => {
   let h: Harness;
   afterEach(() => h?.cleanup());
 
+  it('scouts a directory once across our workspaces, and one product\'s trouble does not unseat a directory that works', async () => {
+    h = await harness(undefined, { auto: { runnerKey: 'k', perPeriod: 3, lanes: 3 }, billing: { apiKey: 'k', webhookSecret: 's', priceUsd: 19, days: 30, freeSubmissions: 2, admins: ['u_a', 'u_b'] } });
+    const db = h.fleet.db;
+    const now = new Date().toISOString();
+    for (const ws of ['a', 'b']) {
+      await run(db, 'INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)', ws, ws, now);
+      await run(db, 'INSERT INTO users (id, email, created_at, updated_at) VALUES (?, ?, ?, ?)', `u_${ws}`, `${ws}@x.test`, now, now);
+      await run(db, "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'owner', ?)", `u_${ws}`, ws, now);
+      const a = { workspaceId: ws, role: 'owner' as const, id: `user:u_${ws}` };
+      const p = (await h.fleet.productCreate(a, { url: `https://${ws}.test/`, name: `Product ${ws}`, tagline: 'Does things', description: 'It does things well.', categories: ['saas'] } as never)) as { id: string };
+      await h.fleet.productApproveFacts(a, p.id);
+      await h.fleet.auto.set(a, true, true);
+    }
+    const d = h.fleet.discovery;
+    await d.add([{ host: 'toolpile.example', source: 'seed' }]);
+    await d.read(site({ 'https://toolpile.example/': HOME.replace('AI tools', 'tools').replace('best AI tools', 'best tools'), 'https://toolpile.example/submit': FORM }), (await d.claim(1))[0]!);
+
+    expect(await h.fleet.houseTopUp()).toMatchObject({ workspaces: 2, scouted: 1 });
+    expect((await all(db, 'SELECT 1 FROM intents')).length).toBe(1);
+
+    const app = buildApp(h.fleet, { publicOrigin: 'http://localhost', crawlGate: null });
+    const worker = async (path: string, body: unknown) => (await (await app.request(`/worker/v1${path}`, { method: 'POST', headers: { authorization: 'Bearer k', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()) as any;
+    const first = (await worker('/claim', { worker: 'w', engine: 7 })).job;
+    await worker(`/runs/${first.run_id}/finish`, { status: 'submitted', confirmation: 'Thanks! Your tool was submitted for review.', outlook: 'works' });
+    // The other workspace follows now that the form is known to work.
+    expect(await h.fleet.houseTopUp()).toMatchObject({ fanned: 1 });
+    const second = (await worker('/claim', { worker: 'w', engine: 7 })).job;
+    expect(second.workspace_id).not.toBe(first.workspace_id);
+    await worker(`/runs/${second.run_id}/finish`, { status: 'needs_human', reason: 'the form refused it: The badge must be on your homepage', outlook: 'unclear' });
+    expect(await one(db, 'SELECT outlook FROM directory_memory')).toEqual({ outlook: 'works' });
+    expect((await h.fleet.catalogStats()).automated).toBe(1);
+    // A CAPTCHA is about the directory, and does replace it.
+    await h.fleet.auto.learn([{ slug: 'toolpile-example', outlook: 'works' }]);
+    await run(db, "UPDATE auto_runs SET status = 'running' WHERE id = ?", second.run_id);
+    await worker(`/runs/${second.run_id}/finish`, { status: 'needs_human', reason: 'CAPTCHA on the form', outlook: 'captcha' });
+    expect(await one(db, 'SELECT outlook FROM directory_memory')).toEqual({ outlook: 'captcha' });
+  });
+
   it('scouts a new directory with one product, then fans out to every product once the form is known to work', async () => {
     h = await harness(undefined, { auto: { runnerKey: 'k', perPeriod: 3 }, billing: { apiKey: 'k', webhookSecret: 's', priceUsd: 19, days: 30, freeSubmissions: 2, admins: ['u_house'] } });
     const db = h.fleet.db;

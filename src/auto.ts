@@ -46,6 +46,12 @@ const EXPLORE_EVERY = 4;
  * older engine's form that was never confirmed. `r` is the run, the two parameters are the asking engine.
  */
 const again = (r: string) => `((${r}.status IN ('needs_human', 'failed') AND ${r}.engine < ?) OR (${r}.status = 'unconfirmed' AND ${r}.engine < ${SECOND_LOOK} AND ? >= ${SECOND_LOOK}))`;
+/**
+ * When a run's finding leaves a directory's outlook as it was: it found nothing, or it found only `unclear` at a
+ * directory whose form has been filed and confirmed. One product's trouble there (its badge is not up yet, its
+ * mail did not arrive) says nothing about the directory; a CAPTCHA or a paid-only form does, and replaces it.
+ */
+const KEEPS = "(excluded.outlook IS NULL OR (outlook = 'works' AND excluded.outlook = 'unclear'))";
 export const RUN_STATUSES = ['submitted', 'unconfirmed', 'needs_human', 'skipped', 'failed'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 const COMMUNITY = /(^|\.)(reddit\.com|news\.ycombinator\.com|lobste\.rs|indiehackers\.com|facebook\.com|discord\.(com|gg)|t\.me|x\.com|twitter\.com|linkedin\.com)$/i;
@@ -291,8 +297,8 @@ export class Auto {
     if (f.outlook || f.recipe || status === 'submitted') {
       // Which engine saw it: one that has learned more since may open the directory again.
       await run(this.db, `INSERT INTO directory_memory (destination_id, outlook, outlook_at, recipe_json, engine) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (destination_id) DO UPDATE SET outlook = COALESCE(excluded.outlook, outlook), outlook_at = CASE WHEN excluded.outlook IS NULL THEN outlook_at ELSE excluded.outlook_at END,
-          engine = CASE WHEN excluded.outlook IS NULL THEN engine ELSE excluded.engine END, recipe_json = COALESCE(excluded.recipe_json, recipe_json)`,
+        ON CONFLICT (destination_id) DO UPDATE SET outlook = CASE WHEN ${KEEPS} THEN outlook ELSE excluded.outlook END, outlook_at = CASE WHEN ${KEEPS} THEN outlook_at ELSE excluded.outlook_at END,
+          engine = CASE WHEN ${KEEPS} THEN engine ELSE excluded.engine END, recipe_json = COALESCE(excluded.recipe_json, recipe_json)`,
         r.destination_id, status === 'submitted' ? 'works' : (f.outlook ?? null), now, f.recipe ? JSON.stringify(f.recipe) : null, Number(r.engine) || 1);
     }
     if (f.account?.email) {

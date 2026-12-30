@@ -605,4 +605,11 @@ CREATE INDEX intents_destination ON intents (destination_id, workspace_id);
 
 CREATE INDEX campaign_targets_destination ON campaign_targets (destination_id)`,
   },
+  {
+    // A directory whose form was filed and confirmed was marked unclear when a later run, for another product,
+    // stopped for that product's own reason. Those that still hold a confirmed submission work again.
+    version: 17,
+    sql: `UPDATE directory_memory SET outlook = 'works'
+  WHERE outlook = 'unclear' AND destination_id IN (SELECT destination_id FROM auto_runs WHERE status = 'submitted' AND confirmation IS NOT NULL)`,
+  },
 ];
