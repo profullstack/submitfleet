@@ -14,8 +14,8 @@
     <a class="brand" href="/"><img src="/assets/icon.svg" alt=""> SubmitFleet</a>
     <h1>Allow {{CLIENT}}?</h1>
     <div class="card">
-      <p><b>{{CLIENT}}</b> on your computer wants to use your SubmitFleet account (<b>{{EMAIL}}</b>): your products, campaigns and reports.</p>
-      <p class="muted small">It can plan campaigns and ask for approval. Only allow this if you just ran <code>submitfleet login</code>.</p>
+      <p><b>{{CLIENT}}</b> {{WHERE}} wants to use your SubmitFleet account (<b>{{EMAIL}}</b>): your products, campaigns and reports.</p>
+      <p class="muted small">It can add products, plan and run campaigns, and read your reports, as you. Only allow this if {{ONLY_IF}}.</p>
       <form method="post" action="/oauth/authorize">
         {{HIDDEN}}
         <div class="btn-row">

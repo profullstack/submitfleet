@@ -13,27 +13,72 @@ const ACCESS_MINUTES = 60;
 const REFRESH_DAYS = 30;
 export const SCOPE = 'submitfleet';
 
-export function validateClient(clientId: string, redirectUri: string): void {
-  const c = OAUTH_CLIENTS[clientId];
-  if (!c) throw new SubmitFleetError('invalid_client', 'unknown client_id');
+/** RFC 8252: native apps use a loopback redirect on any port, plain http. */
+const isLoopback = (u: URL) => u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === 'localhost');
+
+/** Where a chat app may send the person back to: ChatGPT and Claude, exactly, and programs on their own computer. */
+const CHAT_CALLBACK = /^https:\/\/(chatgpt\.com\/connector_platform_oauth_redirect|chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}|claude\.(ai|com)\/api\/mcp\/auth_callback)$/;
+
+function parseRedirect(uri: string): URL {
   let u: URL;
   try {
-    u = new URL(redirectUri);
+    u = new URL(uri);
   } catch {
     throw new SubmitFleetError('invalid_request', 'redirect_uri is not a URL');
   }
-  // RFC 8252: native apps use a loopback redirect on any port, plain http.
-  const loopback = u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === 'localhost');
-  if (!c.loopback || !loopback || u.username || u.password || u.hash) throw new SubmitFleetError('invalid_request', 'redirect_uri must be a loopback address');
+  if (u.username || u.password || u.hash) throw new SubmitFleetError('invalid_request', 'redirect_uri may not carry credentials or a fragment');
+  return u;
 }
 
-export function validateAuthorizeParams(q: Record<string, string | undefined>): { clientId: string; redirectUri: string; challenge: string; state: string } {
+/** Dynamic client registration (RFC 7591), open to anyone, public clients only: the redirect allowlist is what protects people. */
+export async function registerClient(db: Db, b: { client_name?: unknown; redirect_uris?: unknown; token_endpoint_auth_method?: unknown }) {
+  const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.filter((u): u is string => typeof u === 'string') : [];
+  if (!uris.length || uris.length > 10) throw new SubmitFleetError('invalid_redirect_uri', 'send 1 to 10 redirect_uris');
+  for (const uri of uris) {
+    if (uri.length > 500 || !(isLoopback(parseRedirect(uri)) || CHAT_CALLBACK.test(uri))) throw new SubmitFleetError('invalid_redirect_uri', `not an accepted redirect_uri: ${uri.slice(0, 200)}`);
+  }
+  if (b.token_endpoint_auth_method !== undefined && b.token_endpoint_auth_method !== 'none') throw new SubmitFleetError('invalid_client_metadata', 'only public clients: token_endpoint_auth_method must be none');
+  const name = (typeof b.client_name === 'string' ? b.client_name : '').replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 60) || 'An app';
+  const id = newId('oac');
+  const now = nowIso();
+  await run(db, 'INSERT INTO oauth_clients (id, name, redirect_uris_json, created_at) VALUES (?, ?, ?, ?)', id, name, JSON.stringify(uris), now);
+  return {
+    client_id: id, client_id_issued_at: Math.floor(Date.parse(now) / 1000), client_name: name, redirect_uris: uris,
+    grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', scope: SCOPE,
+  };
+}
+
+/** The client's name and where it sends people, or an error. A registered client may use only what it registered. */
+export async function validateClient(db: Db, clientId: string, redirectUri: string): Promise<{ name: string; local: boolean; host: string }> {
+  const u = parseRedirect(redirectUri);
+  const built = Object.hasOwn(OAUTH_CLIENTS, clientId) ? OAUTH_CLIENTS[clientId] : undefined;
+  if (built) {
+    if (!built.loopback || !isLoopback(u)) throw new SubmitFleetError('invalid_request', 'redirect_uri must be a loopback address');
+    return { name: built.name, local: true, host: u.host };
+  }
+  const c = await one<{ name: string; redirect_uris_json: string }>(db, 'SELECT name, redirect_uris_json FROM oauth_clients WHERE id = ?', clientId);
+  if (!c) throw new SubmitFleetError('invalid_client', 'unknown client_id');
+  const uris = JSON.parse(c.redirect_uris_json) as string[];
+  // On a person's own computer the port changes from run to run; everything else must match to the letter.
+  const same = (a: string) => a === redirectUri || (isLoopback(u) && isLoopback(new URL(a)) && new URL(a).pathname === u.pathname && new URL(a).hostname === u.hostname);
+  if (!uris.some(same)) throw new SubmitFleetError('invalid_request', 'redirect_uri is not one this client registered');
+  return { name: c.name, local: isLoopback(u), host: u.host };
+}
+
+/** RFC 8707: a token here opens this server and nothing else, so another server's name is refused. */
+export function checkResource(resource: string | undefined, origin: string): void {
+  if (resource === undefined || resource === '') return;
+  if (![origin, `${origin}/`, `${origin}/mcp`, `${origin}/mcp/`].includes(resource)) throw new SubmitFleetError('invalid_target', 'unknown resource');
+}
+
+export async function validateAuthorizeParams(db: Db, q: Record<string, string | undefined>, origin: string) {
   if (q.response_type !== 'code') throw new SubmitFleetError('unsupported_response_type', 'response_type must be code');
-  validateClient(q.client_id ?? '', q.redirect_uri ?? '');
+  const client = await validateClient(db, q.client_id ?? '', q.redirect_uri ?? '');
   if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(q.code_challenge ?? '')) {
     throw new SubmitFleetError('invalid_request', 'PKCE with code_challenge_method=S256 is required');
   }
-  return { clientId: q.client_id!, redirectUri: q.redirect_uri!, challenge: q.code_challenge!, state: q.state ?? '' };
+  checkResource(q.resource, origin);
+  return { client, clientId: q.client_id!, redirectUri: q.redirect_uri!, challenge: q.code_challenge!, state: q.state ?? '' };
 }
 
 export async function issueCode(db: Db, userId: string, clientId: string, redirectUri: string, challenge: string): Promise<string> {
@@ -130,6 +175,8 @@ export function metadata(origin: string) {
     authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/oauth/token`,
     revocation_endpoint: `${origin}/oauth/revoke`,
+    registration_endpoint: `${origin}/oauth/register`,
+    authorization_response_iss_parameter_supported: true,
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
@@ -137,3 +184,13 @@ export function metadata(origin: string) {
     scopes_supported: [SCOPE],
   };
 }
+
+/** RFC 9728: tells a chat app which server signs people in for /mcp. */
+export const resourceMetadata = (origin: string) => ({
+  resource: `${origin}/mcp`,
+  authorization_servers: [origin],
+  scopes_supported: [SCOPE],
+  bearer_methods_supported: ['header'],
+  resource_name: 'SubmitFleet',
+  resource_documentation: `${origin}/docs#chat`,
+});
