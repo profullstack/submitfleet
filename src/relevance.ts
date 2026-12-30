@@ -22,6 +22,9 @@ const PLATFORMS: { re: RegExp; needs: RegExp; label: string }[] = [
   { re: /\bwordpress (plugin|theme)s?\b/i, needs: /\bwordpress\b/i, label: 'WordPress plugins only' },
   { re: /\bnotion templates?\b/i, needs: /\bnotion\b/i, label: 'Notion templates only' },
   { re: /\bfigma (plugin|file|community)/i, needs: /\bfigma\b/i, label: 'Figma resources only' },
+  { re: /\bmac apps only\b/i, needs: /\b(macos|mac app|menu bar)\b/i, label: 'Mac apps only' },
+  { re: /\bmcp servers only\b/i, needs: /\bmcp\b/i, label: 'MCP servers only' },
+  { re: /\bdirectories and launch sites only\b/i, needs: /\b(director(y|ies)|launch (site|platform))\b/i, label: 'directories and launch sites only' },
   { re: /\brss feed required\b/i, needs: /\b(rss|atom feed|blog|podcast|newsletter)\b/i, label: 'sites with an RSS feed only' },
   { re: /\b(gpts?|custom gpt)s? store\b/i, needs: /\bgpt\b/i, label: 'GPTs only' },
 ];

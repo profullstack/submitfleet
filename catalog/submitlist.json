@@ -1592,15 +1592,16 @@
       "description": "DokeyAI is an AI-tools directory and product showcase with thousands of AI websites and tools across dozens of categories.",
       "audience": "Makers of AI tools seeking a directory mention through DokeyAI's submission options.",
       "eligibility": "The submission must be an AI tool; the free option requires a specified partner link in the product website footer.",
-      "pricing": "paid",
-      "pricing_note": "The free route requires a partner footer backlink; paid Submit Packs cost about $29.90–$69 and offer a no-backlink option.",
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site; $29.90 without it",
       "link_type": "dofollow",
       "domain_rating": 56,
       "monthly_traffic": 1200,
       "categories": [
         "ai",
         "saas"
-      ]
+      ],
+      "badge_program": "required"
     },
     {
       "slug": "dribbble",

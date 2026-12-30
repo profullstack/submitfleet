@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { BATCH_MAX, type SubmitFleet } from './service.js';
 import { SubmitFleetError } from './util.js';
 import { allow } from './auth.js';
+import { SUBMIT_MAX } from './discovery.js';
 import type { Actor } from './workspaces.js';
 
 export const MCP_SERVER_VERSION = '0.5.0';
@@ -80,6 +81,11 @@ export function buildMcpServer(fleet: SubmitFleet, actor: Actor): McpServer {
   );
 
   s.registerTool('submitfleet_catalog_search', { description: 'Search the destination catalog.', inputSchema: { query: z.string().max(200).optional(), ...page }, annotations: read }, wrap((a) => fleet.catalogSearch(a.query, a.limit, a.offset)));
+  s.registerTool(
+    'submitfleet_directories_submit',
+    { description: 'Hand in directories or launch sites for the catalog, one or up to 5,000: home pages or submit pages. Each is read before it is listed. Returns what became of each address.', inputSchema: { urls: z.array(z.string().max(2000)).min(1).max(SUBMIT_MAX) }, annotations: write },
+    wrap((a) => fleet.discovery.submit(a.urls, { via: 'mcp' })),
+  );
   s.registerTool('submitfleet_catalog_get', { description: 'Get one destination with its qualification stages and blockers.', inputSchema: { slug: z.string() }, annotations: read }, wrap((a) => fleet.catalogGet(a.slug)));
   s.registerTool(
     'submitfleet_catalog_import',

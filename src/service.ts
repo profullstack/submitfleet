@@ -386,7 +386,7 @@ export class SubmitFleet {
       const waiting = Number((await one<{ n: number }>(
         this.db,
         `SELECT COUNT(*) AS n FROM intents i JOIN destinations d ON d.id = i.destination_id LEFT JOIN directory_memory m ON m.destination_id = d.id
-          WHERE i.workspace_id = ? AND i.state = 'needs_human' AND m.destination_id IS NULL AND d.auto_hint = 'likely' AND d.discovered_at IS NOT NULL
+          WHERE i.workspace_id = ? AND i.state = 'needs_human' AND m.destination_id IS NULL AND d.auto_hint = 'likely'
             AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id)`,
         wsId,
       ))?.n ?? 0);
@@ -394,7 +394,7 @@ export class SubmitFleet {
         const fresh = (await all<Record<string, unknown>>(
           this.db,
           `SELECT d.* FROM destinations d LEFT JOIN directory_memory m ON m.destination_id = d.id
-            WHERE d.archived = 0 AND d.disabled = 0 AND m.destination_id IS NULL AND d.auto_hint = 'likely' AND d.discovered_at IS NOT NULL
+            WHERE d.archived = 0 AND d.disabled = 0 AND m.destination_id IS NULL AND d.auto_hint = 'likely'
               AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid' AND d.channel IN ('directory', 'product-launch-site')
               -- Not planned by anyone yet: a second workspace of ours scouting the same directory is a wasted try.
               AND NOT EXISTS (SELECT 1 FROM campaign_targets t WHERE t.destination_id = d.id)

@@ -56,7 +56,7 @@ const OUTCOME: Record<string, string> = {
   skipped: 'Paid listings only',
   running: 'Being filed now',
 };
-const SOURCE: Record<string, string> = { product: 'Listed products', badge: 'Badges on listed products', seed: 'List pages', link: 'Links between directories', domains: 'Domain rankings', search: 'Web search', catalog: 'Our catalog' };
+const SOURCE: Record<string, string> = { product: 'Listed products', badge: 'Badges on listed products', seed: 'List pages', link: 'Links between directories', domains: 'Domain rankings', search: 'Web search', submitted: 'Handed in by people', catalog: 'Our catalog' };
 
 export async function publicStatus(db: Db, discovery: Discovery, daemon: { status(): Promise<Record<string, unknown>> } | null, now: number = Date.now()): Promise<PublicStatus> {
   const iso = (t: number) => new Date(t).toISOString();

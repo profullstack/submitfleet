@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Submit directories in bulk: SubmitFleet</title>
+<meta name="description" content="Add launch sites and directories to the SubmitFleet catalog. Paste one or 5,000, or drop a TXT, CSV or OPML file. Free, no account.">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/pfs-footer.css">
+<link rel="stylesheet" href="/assets/submit.css">
+<script data-site="687dc08f-0b95-44ee-9774-b4d86cd4f932" src="https://crawlproof.com/stats.js" async></script>
+<script type="module" src="/assets/submit.js"></script>
+</head>
+<body>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/icon.svg" alt=""> SubmitFleet</a>
+    <nav><a class="link" href="/login">Sign in</a><a class="btn primary" href="/signup">Get started</a></nav>
+  </div>
+</header>
+<main class="wrap ms">
+  <h1>Submit directories</h1>
+  <p class="ms-lead">Know a launch site or directory we should list? Paste one, or up to {{MAX}}. Free, no account. We list {{TOTAL}} so far.</p>
+
+  <form id="ms-form" class="ms-card">
+    <label for="ms-urls">Addresses, one per line</label>
+    <textarea id="ms-urls" rows="12" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="example-directory.com&#10;https://another.example/submit" aria-describedby="ms-help"></textarea>
+    <p id="ms-help" class="muted">A home page works. A link straight to the submit form works better.</p>
+    <div class="ms-row">
+      <button class="btn primary" type="submit" id="ms-go">Submit</button>
+      <label class="btn ms-file">Choose a file<input type="file" id="ms-file" accept=".txt,.csv,.tsv,.opml,.xml,.json,.md,text/*"></label>
+      <span id="ms-count" class="muted" aria-live="polite"></span>
+    </div>
+    <p id="ms-error" class="notice bad" role="alert" hidden></p>
+  </form>
+  <noscript><p class="notice info">This form needs JavaScript. The command below does the same without it.</p></noscript>
+
+  <section id="ms-result" class="ms-card" tabindex="-1" hidden>
+    <h2 id="ms-headline"></h2>
+    <p class="muted">We read each site before listing it. That takes from minutes to a few hours; <a href="/status">the status page</a> shows it working.</p>
+    <div id="ms-groups"></div>
+  </section>
+
+  <section class="ms-card">
+    <h2>From a script or an agent</h2>
+    <pre><code>curl --data-binary @list.txt -H 'content-type: text/plain' {{ORIGIN}}/api/v1/submit
+
+curl {{ORIGIN}}/api/v1/submit -H 'content-type: application/json' \
+  -d '{"urls": ["example-directory.com", "https://another.example/submit"]}'</code></pre>
+    <p class="muted">The answer says what became of each address. MCP tool: <code>submitfleet_directories_submit</code>. Have a product to submit instead? <a href="/signup">Start here</a>.</p>
+  </section>
+</main>
+{{FOOTER}}
+</body>
+</html>

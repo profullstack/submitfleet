@@ -28,7 +28,7 @@ export type HostRole = 'candidate' | 'product' | 'catalog';
 export type HostState = 'new' | 'directory' | 'not_directory' | 'harvested' | 'blocked' | 'dead' | 'robots' | 'alias';
 
 /** How soon each kind of lead is read: a badge names a directory outright, a bare domain name is a long shot. */
-export const PRIORITY = { catalog: 90, badge: 80, seed: 70, search: 60, link: 40, product: 20, domains: 10 } as const;
+export const PRIORITY = { catalog: 90, badge: 80, seed: 70, submitted: 65, search: 60, link: 40, product: 20, domains: 10 } as const;
 export type Source = keyof typeof PRIORITY;
 
 /** Listed products read per directory, for the badges on their pages. */
@@ -43,6 +43,24 @@ export interface Lead {
   via?: string | null;
   score?: number;
 }
+
+/** What became of one address somebody handed in. */
+export interface SubmitResult {
+  url: string;
+  status: 'queued' | 'waiting' | 'listed' | 'read' | 'rejected';
+  reason?: string;
+}
+
+/** The most addresses one submission takes. */
+export const SUBMIT_MAX = 5000;
+
+const READ_AS: Partial<Record<HostState, string>> = {
+  not_directory: 'read before: no listing form found',
+  blocked: 'read before: the site turns crawlers away',
+  robots: 'its robots.txt keeps us out',
+  dead: 'read before: the site did not answer',
+  alias: 'read before: it moved to another address',
+};
 
 export interface SeedFile {
   /** `bare`: the page names sites as plain text (example.com), not as links. */
@@ -130,7 +148,8 @@ export class Discovery {
 
   /** Reads one claimed host and files what was learned. Never throws: a failed read is a result. */
   async read(f: PageFetcher, row: { host: string; role: HostRole; url: string | null; destination_id: string | null }, signal?: AbortSignal): Promise<{ host: string; state: HostState; leads: number; promoted: boolean }> {
-    const start = row.url ?? `https://${row.host}/`;
+    // A candidate's address is the page somebody named, usually its submit form: the home page is read first all the same.
+    const start = row.url && row.role !== 'candidate' ? row.url : `https://${row.host}/`;
     if (row.role === 'product') {
       // A listed product: its page is read once, for the badges of the directories it is in.
       try {
@@ -145,7 +164,7 @@ export class Discovery {
       }
     }
 
-    const known = row.destination_id ? await one<{ submission_url: string | null }>(this.db, 'SELECT submission_url FROM destinations WHERE id = ?', row.destination_id) : null;
+    const known = row.destination_id ? await one<{ submission_url: string | null }>(this.db, 'SELECT submission_url FROM destinations WHERE id = ?', row.destination_id) : row.role === 'candidate' ? { submission_url: row.url } : null;
     let p: ProbeResult;
     try {
       p = await probeSite(f, start, { knownSubmitUrl: known?.submission_url, signal });
@@ -277,6 +296,73 @@ export class Discovery {
     }
     const added = await this.add(leads);
     return { added, skipped: hosts.length - added };
+  }
+
+  /**
+   * Addresses somebody handed in: sites, or their submit pages. Each gets an answer. Nothing is listed on
+   * anyone's word: the reader looks at every site first. A deep link is kept as the form to try, and earns a
+   * site we once read without finding its form one more look.
+   */
+  async submit(urls: string[], opts: { source?: Source; via?: string } = {}): Promise<{ accepted: number; queued: number; listed: number; waiting: number; read: number; rejected: number; results: SubmitResult[] }> {
+    const source = opts.source ?? 'submitted';
+    const results: SubmitResult[] = [];
+    const wanted = new Map<string, { raw: string; url: string | null }>();
+    for (const line of urls) {
+      const raw = String(line).trim();
+      if (!raw) continue;
+      let u: URL;
+      try {
+        u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[\w.-]+:\d/.test(raw) ? raw : `https://${raw}`);
+      } catch {
+        results.push({ url: raw, status: 'rejected', reason: 'not a web address' });
+        continue;
+      }
+      const host = hostOf(u.hostname);
+      if (!/^https?:$/.test(u.protocol) || !/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/.test(host)) results.push({ url: raw, status: 'rejected', reason: 'not a web address' });
+      else if (ignoredHost(host)) results.push({ url: raw, status: 'rejected', reason: 'a platform or a site we never list' });
+      else {
+        const deep = u.pathname !== '/' || u.search ? u.toString().slice(0, 1000) : null;
+        const had = wanted.get(host);
+        if (!had) wanted.set(host, { raw, url: deep });
+        else {
+          had.url ??= deep;
+          results.push({ url: raw, status: 'rejected', reason: 'the same site is on this list already' });
+        }
+      }
+    }
+    const hosts = [...wanted.keys()];
+    const listed = new Set<string>();
+    const known = new Map<string, { state: HostState; url: string | null; role: HostRole }>();
+    for (let i = 0; i < hosts.length; i += 400) {
+      const part = hosts.slice(i, i + 400);
+      const marks = part.map(() => '?').join(', ');
+      for (const r of await all<{ d: string }>(this.db, `SELECT canonical_domain AS d FROM destinations WHERE archived = 0 AND canonical_domain IN (${marks})`, ...part)) listed.add(r.d);
+      for (const r of await all<{ host: string; state: HostState; url: string | null; role: HostRole }>(this.db, `SELECT host, state, url, role FROM discovery_hosts WHERE host IN (${marks})`, ...part)) known.set(r.host, r);
+    }
+    const leads: Lead[] = [];
+    const stmts: WriteStmt[] = [];
+    for (const [host, w] of wanted) {
+      const k = known.get(host);
+      if (listed.has(host)) results.push({ url: w.raw, status: 'listed' });
+      else if (!k || (k.role === 'product' && ['new', 'harvested'].includes(k.state))) {
+        leads.push({ host, url: w.url, source, via: opts.via ?? null });
+        results.push({ url: w.raw, status: 'queued' });
+      } else if (k.state === 'new') {
+        leads.push({ host, url: w.url, source, via: opts.via ?? null });
+        results.push({ url: w.raw, status: 'waiting' });
+      } else if (w.url && !k.url && ['not_directory', 'dead'].includes(k.state)) {
+        leads.push({ host, url: w.url, source, via: opts.via ?? null });
+        stmts.push({ sql: "UPDATE discovery_hosts SET state = 'new', role = 'candidate', next_at = NULL WHERE host = ?", args: [host] });
+        results.push({ url: w.raw, status: 'queued' });
+      } else results.push({ url: w.raw, status: 'read', reason: READ_AS[k.state] ?? 'read before' });
+    }
+    await this.add(leads);
+    for (const l of leads) {
+      if (l.url) stmts.push({ sql: "UPDATE discovery_hosts SET url = ? WHERE host = ? AND role = 'candidate' AND state = 'new'", args: [l.url, l.host] });
+    }
+    for (let i = 0; i < stmts.length; i += 400) await runAll(this.db, stmts.slice(i, i + 400));
+    const n = (s: SubmitResult['status']) => results.filter((r) => r.status === s).length;
+    return { accepted: results.length - n('rejected'), queued: n('queued'), listed: n('listed'), waiting: n('waiting'), read: n('read'), rejected: n('rejected'), results };
   }
 
   // ── Numbers ──
