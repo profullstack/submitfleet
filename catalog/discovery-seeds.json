@@ -457,6 +457,10 @@
   },
   {
    "url": "https://www.apideck.com/blog/mcp-server-directories"
+  },
+  {
+   "url": "https://azn8.com/agent-directories.json",
+   "note": "MIT; about 1,900 directories AZN8 has tried"
   }
  ],
  "queries": []

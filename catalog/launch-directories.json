@@ -1,8 +1,8 @@
 {
-  "source": "https://stencilpad.com/ (launch directories footer strip); 3 added 2026-12-29 from the https://aiphototools.top/ footer",
+  "source": "https://stencilpad.com/ (launch directories footer strip); 3 added 2026-12-29 from the https://aiphototools.top/ footer; 7 agent-friendly directories added 2026-12-30 from their own submit pages",
   "license": "facts-only",
-  "synced_on": "2026-12-25",
-  "count": 445,
+  "synced_on": "2026-12-30",
+  "count": 452,
   "destinations": [
     {
       "slug": "peerbear-io",
@@ -4898,6 +4898,104 @@
       "pricing": "unknown",
       "pricing_note": null,
       "categories": []
+    },
+    {
+      "slug": "promptfrenzy-com",
+      "name": "PromptFrenzy AI Directory",
+      "type": "directory",
+      "website_url": "https://www.promptfrenzy.com/",
+      "submission_url": "https://www.promptfrenzy.com/directory/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=promptfrenzy.com&sz=64",
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [
+        "ai"
+      ],
+      "badge_program": "required",
+      "description": "AI tools directory. A bot checks the badge and opens the listing's pull request. Agents can file with one unauthenticated POST to https://www.promptfrenzy.com/api/directory/submit (https://www.promptfrenzy.com/for-llms).",
+      "eligibility": "AI tools whose own site already shows the PromptFrenzy badge as a dofollow link in static HTML."
+    },
+    {
+      "slug": "pit-world",
+      "name": "pit.world",
+      "type": "directory",
+      "website_url": "https://pit.world/",
+      "submission_url": "https://pit.world/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=pit.world&sz=64",
+      "pricing": "free",
+      "pricing_note": null,
+      "categories": [],
+      "description": "Independent search index. Takes sites, pages, feeds, sitemaps and OPML, up to 1,000 addresses at once; no account. Agents: POST https://pit.world/api/submit."
+    },
+    {
+      "slug": "rssamp-com",
+      "name": "RSSAmp",
+      "type": "directory",
+      "website_url": "https://rssamp.com/",
+      "submission_url": "https://rssamp.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=rssamp.com&sz=64",
+      "pricing": "free",
+      "pricing_note": null,
+      "categories": [],
+      "description": "Open directory of blogs, podcasts and other feeds. Takes one address, a list or an OPML file; no account. Agents: POST https://rssamp.com/api/submit.",
+      "eligibility": "RSS feed required: the site must publish an RSS or Atom feed."
+    },
+    {
+      "slug": "aiagentpages-com",
+      "name": "AI Agent Pages",
+      "type": "directory",
+      "website_url": "https://www.aiagentpages.com/",
+      "submission_url": "https://www.aiagentpages.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=aiagentpages.com&sz=64",
+      "pricing": "free",
+      "pricing_note": null,
+      "categories": [],
+      "description": "Directory of agent-ready websites. Scans each site on submission and publishes after review. Guests can submit, up to 10 sites at once at https://www.aiagentpages.com/submit?mode=bulk."
+    },
+    {
+      "slug": "azn8-com",
+      "name": "AZN8",
+      "type": "directory",
+      "website_url": "https://azn8.com/",
+      "submission_url": "https://azn8.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=azn8.com&sz=64",
+      "pricing": "free",
+      "pricing_note": null,
+      "categories": [
+        "saas",
+        "startup"
+      ],
+      "description": "SaaS and startup directory with a REST API and MCP server for agents (https://azn8.com/AGENTS.md). Free account with a verified email; no CAPTCHA and no badge."
+    },
+    {
+      "slug": "growthranked-com",
+      "name": "Growth Ranked",
+      "type": "directory",
+      "website_url": "https://growthranked.com/",
+      "submission_url": "https://growthranked.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=growthranked.com&sz=64",
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site; $29 or $59 one-time without it",
+      "categories": [
+        "marketing"
+      ],
+      "badge_program": "required",
+      "description": "Rankings of growth, outbound and AI search tools. Agents: POST https://growthranked.com/api/agent/submissions.",
+      "eligibility": "Growth, outbound and marketing tools."
+    },
+    {
+      "slug": "iheartrss-com",
+      "name": "I ♥ RSS",
+      "type": "directory",
+      "website_url": "https://iheartrss.com/",
+      "submission_url": "https://iheartrss.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=iheartrss.com&sz=64",
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required",
+      "description": "Directory of sites that publish RSS, with an OPML list of every member.",
+      "eligibility": "RSS feed required: the page must link to iheartrss.com and advertise an RSS 2.0 feed (not Atom) in its head."
     }
   ]
 }

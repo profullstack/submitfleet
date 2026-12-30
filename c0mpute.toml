@@ -10,7 +10,7 @@ run = [
   "corepack enable",
   "pnpm install --frozen-lockfile",
   "pnpm typecheck",
-  # Longer timeouts than `pnpm test:run`: the web tests reload the 1,008-entry catalog before
+  # Longer timeouts than `pnpm test:run`: the web tests reload the 1,015-entry catalog before
   # each test, and on a shared builder that passes the 10 s hook / 20 s test defaults
   # (21 timeouts in a clean node:24 container; 128 of 128 pass with these).
   "pnpm exec vitest run --testTimeout 120000 --hookTimeout 120000",

@@ -24,4 +24,9 @@ describe('relevance', () => {
     expect(relevance(iptv, stripe)).toMatchObject({ fit: 'weak', reason: 'Stripe apps only' });
     expect(relevance(p({ description: 'Billing analytics for Stripe users.' }), stripe).fit).not.toBe('weak');
   });
+  it('feed directories need a feed', () => {
+    const feeds = d([], 'RSS feed required: the site must publish an RSS or Atom feed.', 'Feeds');
+    expect(relevance(iptv, feeds)).toMatchObject({ fit: 'weak', reason: 'sites with an RSS feed only' });
+    expect(relevance(p({ description: 'A blog about gardens.' }), feeds).fit).toBe('general');
+  });
 });

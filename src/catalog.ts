@@ -461,6 +461,8 @@ export interface SubmitlistRecord {
   domain_rating?: number | null;
   monthly_traffic?: number | null;
   categories?: string[];
+  /** `required`: a free listing depends on a badge or link back. Left out when nobody has checked. */
+  badge_program?: 'required' | 'offered';
 }
 
 const KIND_BY_CHANNEL: Record<string, string> = { directory: 'directory', 'product-launch-site': 'launch', citation: 'directory' };
@@ -508,6 +510,8 @@ export async function importSubmitlist(db: Db, records: SubmitlistRecord[], sour
       fee_conditions: r.pricing_note ?? null,
       source,
       source_license: license,
+      // Only when the record says so: what discovery learned about the others stays.
+      ...(r.badge_program ? { badge_program: r.badge_program } : {}),
     };
     const existing = await one<{ id: string; fee_status: string }>(db, 'SELECT id, fee_status FROM destinations WHERE slug = ? OR listing_group = ? ORDER BY slug = ? DESC LIMIT 1', r.slug, group, r.slug);
     if (existing) {
