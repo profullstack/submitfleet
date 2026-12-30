@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SubmitFleet status: live catalog, discovery and submissions</title>
+<meta name="description" content="Live numbers from SubmitFleet: how many launch sites and directories are in the catalog, what the discovery crawler is reading and finding, and what the automatic runner has submitted.">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/pfs-footer.css">
+<link rel="stylesheet" href="/assets/status.css">
+<script data-site="687dc08f-0b95-44ee-9774-b4d86cd4f932" src="https://crawlproof.com/stats.js" async></script>
+<script type="module" src="/assets/status.js"></script>
+</head>
+<body>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/icon.svg" alt=""> SubmitFleet</a>
+    <nav><a class="link" href="/login">Sign in</a><a class="btn primary" href="/signup">Get started</a></nav>
+  </div>
+</header>
+<main class="wrap status">
+  <section class="st-head">
+    <h1>Status</h1>
+    <p class="st-state"><span class="st-pill" id="st-pill" data-state="{{STATE}}"><span class="st-dot" aria-hidden="true"></span><span id="st-pill-text">{{STATE_LABEL}}</span></span> <span id="st-summary">{{SUMMARY}}</span></p>
+    <p class="st-updated muted" role="status" aria-live="polite"><span id="st-updated">Loaded with the page.</span> Refreshes every 15 seconds.</p>
+  </section>
+
+  <section class="st-tiles" aria-label="Catalog">
+    <div class="st-tile"><b id="t-total">{{TOTAL}}</b><span>launch sites and directories in the catalog</span></div>
+    <div class="st-tile"><b id="t-added">{{ADDED_DAY}}</b><span>found in the last 24 hours</span></div>
+    <div class="st-tile"><b id="t-auto">{{AUTOMATED}}</b><span>submit automatically, confirmed</span></div>
+    <div class="st-tile"><b id="t-likely">{{LIKELY}}</b><span>likely automatic, not tried yet</span></div>
+    <div class="st-tile"><b id="t-badge">{{BADGE}}</b><span>list free against a badge</span></div>
+    <div class="st-tile"><b id="t-waiting">{{WAITING}}</b><span>sites in line to be read</span></div>
+  </section>
+
+  <section class="st-block">
+    <h2>The last 24 hours</h2>
+    <p class="muted">By the hour, in your local time. Hover a column for its number.</p>
+    <div class="st-charts">
+      <figure class="st-chart"><figcaption><b>Sites read</b><span id="c-read-total" class="muted"></span></figcaption><div class="st-plot" id="c-read"></div></figure>
+      <figure class="st-chart"><figcaption><b>Directories added</b><span id="c-added-total" class="muted"></span></figcaption><div class="st-plot" id="c-added"></div></figure>
+      <figure class="st-chart"><figcaption><b>Submissions confirmed</b><span id="c-confirmed-total" class="muted"></span></figcaption><div class="st-plot" id="c-confirmed"></div></figure>
+    </div>
+    <details class="st-table">
+      <summary>Show these numbers as a table</summary>
+      <div class="st-scroll"><table><thead><tr><th>Hour</th><th>Sites read</th><th>Directories added</th><th>Submissions tried</th><th>Confirmed</th></tr></thead><tbody id="hours-body"></tbody></table></div>
+    </details>
+  </section>
+
+  <div class="st-two">
+    <section class="st-block">
+      <h2>Discovery <span class="st-tag" id="d-state"></span></h2>
+      <p class="muted">A crawler that reads a site's home page and its submit page, and adds the ones that take listings. <a href="/docs#discovery">How it works, and how to keep it out</a>.</p>
+      <dl class="st-facts">
+        <div><dt>Read in the last hour</dt><dd id="d-hour">–</dd></div>
+        <div><dt>Read in all</dt><dd id="d-read">–</dd></div>
+        <div><dt>Waiting to be read</dt><dd id="d-waiting">–</dd></div>
+        <div><dt>Turned out not to be directories</dt><dd id="d-not">–</dd></div>
+        <div><dt>Unreachable or closed to crawlers</dt><dd id="d-unreachable">–</dd></div>
+      </dl>
+      <h3>Where the leads come from</h3>
+      <div class="st-scroll"><table><thead><tr><th>Source</th><th>Read</th><th>Directories found</th><th>Waiting</th></tr></thead><tbody id="sources-body"></tbody></table></div>
+      <h3>Jobs</h3>
+      <div class="st-scroll"><table><thead><tr><th>Job</th><th>Last ran</th><th>Next</th></tr></thead><tbody id="jobs-body"></tbody></table></div>
+    </section>
+
+    <section class="st-block">
+      <h2>Automatic submissions <span class="st-tag" id="r-state"></span></h2>
+      <p class="muted">Forms filed in a rented browser for accounts that turned automatic submission on. A submission counts only when the directory itself says it arrived.</p>
+      <dl class="st-facts">
+        <div><dt>In a browser now</dt><dd id="r-now">–</dd></div>
+        <div><dt>Waiting in line</dt><dd id="r-waiting">–</dd></div>
+        <div><dt>Tried in the last hour</dt><dd id="r-hour">–</dd></div>
+        <div><dt>Confirmed in the last hour</dt><dd id="r-hour-ok">–</dd></div>
+        <div><dt>Last started</dt><dd id="r-last">–</dd></div>
+      </dl>
+      <h3>What happened to the last 24 hours of tries</h3>
+      <div class="st-scroll"><table><thead><tr><th>Outcome</th><th>Tries</th><th>Share</th></tr></thead><tbody id="outcomes-body"></tbody></table></div>
+    </section>
+  </div>
+
+  <div class="st-two">
+    <section class="st-block">
+      <h2>Newest directories</h2>
+      <ul class="st-list" id="new-list"></ul>
+    </section>
+    <section class="st-block">
+      <h2>Latest confirmed submissions</h2>
+      <p class="muted">Where, not for whom.</p>
+      <ul class="st-list" id="confirmed-list"></ul>
+    </section>
+  </div>
+
+  <p class="muted st-foot">The same numbers as JSON: <a href="/api/v1/status"><code>/api/v1/status</code></a>.</p>
+  <noscript><p>This page fills in and refreshes with JavaScript. The numbers above were current when it loaded; the raw data is at <a href="/api/v1/status">/api/v1/status</a>.</p></noscript>
+  <div class="st-tip" id="st-tip" role="tooltip" hidden></div>
+</main>
+<script type="application/json" id="st-data">{{DATA}}</script>
+
+{{FOOTER}}
+</body>
+</html>

@@ -132,6 +132,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   app.get('/healthz', (c) => c.json({ ok: true }));
   // The house updater's status page (npx @profullstack/scraper-daemon status <site>): queue sizes and run times only.
   app.get('/api/v1/daemon', async (c) => c.json(await fleet.discoveryStatus(), 200, { 'cache-control': 'no-store' }));
+  // What /status shows, as JSON: counts, directory names and times. No customer, product or workspace.
+  app.get('/api/v1/status', async (c) => c.json(await fleet.publicStatus(), 200, { 'cache-control': 'public, max-age=10', 'access-control-allow-origin': '*' }));
   app.get('/readyz', async (c) => {
     const checks = await fleet.doctor();
     const ready = checks.find((x) => x.check === 'database')?.ok === true;

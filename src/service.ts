@@ -6,6 +6,7 @@ import { buildKit } from './assisted.js';
 import { relevance } from './relevance.js';
 import { Discovery } from './discovery.js';
 import { extractFacts, fetchPublic } from './extract.js';
+import { publicStatus, type PublicStatus } from './status.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { builtinAdapters } from './adapters/index.js';
 import type { Adapter } from './adapters/types.js';
@@ -444,6 +445,15 @@ export class SubmitFleet {
     catalog.listDestinations(this.db, { query, limit, offset, ...filter });
   /** What the discovery daemon is doing, with the queue's numbers. Public: it names no customer and no secret. */
   discoveryStatus = async () => ({ on: Boolean(this.discoveryDaemon), queue: await this.discovery.stats(), daemon: this.discoveryDaemon ? await this.discoveryDaemon.status().catch(() => null) : null });
+  private statusAt = 0;
+  private statusValue: PublicStatus | null = null;
+  /** The public status page's numbers, counted at most every ten seconds however many people are watching. */
+  publicStatus = async (): Promise<PublicStatus> => {
+    if (this.statusValue && this.now() - this.statusAt < 10_000 && this.now() >= this.statusAt) return this.statusValue;
+    this.statusValue = await publicStatus(this.db, this.discovery, this.discoveryDaemon, this.now());
+    this.statusAt = this.now();
+    return this.statusValue;
+  };
   catalogGet = async (slug: string) => {
     const d = await catalog.getDestination(this.db, slug);
     if (!d) throw new SubmitFleetError('not_found', `destination ${slug}`);

@@ -206,7 +206,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
     const stats = await fleet.catalogStats();
     const nonce = newNonce();
     const body = page('index.html')
-      .replace('{{FOOTER}}', await siteFooter([{ label: 'Docs', href: '/docs' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }, { label: 'Sign in', href: '/login' }], nonce))
+      .replace('{{FOOTER}}', await siteFooter([{ label: 'Docs', href: '/docs' }, { label: 'Status', href: '/status' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }, { label: 'Sign in', href: '/login' }], nonce))
       .replaceAll('{{FREE_SUBMISSIONS}}', String(fleet.billing.config.freeSubmissions))
       .replaceAll('{{AUTO}}', String(fleet.auto.config.perPeriod))
       .replaceAll('{{PRICE}}', String(fleet.billing.config.priceUsd))
@@ -225,7 +225,29 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   app.get('/auth/link', (c) => html(c, page('link.html')));
   app.get('/docs', async (c) => {
     const nonce = newNonce();
-    return html(c, page('docs.html').replace('{{FOOTER}}', await siteFooter([{ label: 'Home', href: '/' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }], nonce)), 200, nonce);
+    return html(c, page('docs.html').replace('{{FOOTER}}', await siteFooter([{ label: 'Home', href: '/' }, { label: 'Status', href: '/status' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }], nonce)), 200, nonce);
+  });
+  // Live numbers, public: the catalog, what discovery is reading, what the runner filed. The page is filled on the
+  // server once (it reads without scripts) and then refreshes itself from /api/v1/status.
+  app.get('/status', async (c) => {
+    const nonce = newNonce();
+    const st = await fleet.publicStatus();
+    const n = (v: number) => v.toLocaleString('en-US');
+    const fill: Record<string, string> = {
+      STATE: st.state,
+      STATE_LABEL: { running: 'Running', degraded: 'Needs attention', idle: 'Idle' }[st.state],
+      SUMMARY: escapeHtml(st.summary),
+      TOTAL: n(st.catalog.total),
+      ADDED_DAY: n(st.catalog.discovered_last_day),
+      AUTOMATED: n(st.catalog.automated),
+      LIKELY: n(st.catalog.likely),
+      BADGE: n(st.catalog.badge),
+      WAITING: n(st.discovery.waiting_candidates),
+      // Directory names come from other people's pages: nothing in them may close the data block.
+      DATA: JSON.stringify(st).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, ''),
+      FOOTER: await siteFooter([{ label: 'Home', href: '/' }, { label: 'Docs', href: '/docs' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }], nonce),
+    };
+    return html(c, page('status.html').replace(/\{\{([A-Z_]+)\}\}/g, (m, k: string) => fill[k] ?? m), 200, nonce);
   });
   app.get('/.well-known/openwebring.json', () => descriptorResponse({ site: SITE_URL, name: 'SubmitFleet' }));
   // Crawl manifests on the live origin (SUBMITFLEET_PUBLIC_ORIGIN, else the request host).
@@ -238,7 +260,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   );
   app.get('/sitemap.xml', (c) => {
     const o = origin(c);
-    const urls = (['/', '/docs', '/signup', '/login'] as const)
+    const urls = (['/', '/docs', '/status', '/signup', '/login'] as const)
       .map((p) => `  <url><loc>${escapeHtml(o + p)}</loc></url>`)
       .join('\n');
     return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`, 200, {
