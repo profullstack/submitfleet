@@ -69,6 +69,9 @@ POST /webhooks/:id/test|rotate      PATCH|DELETE /webhooks/:id   GET /webhooks/d
     <h2>Webhooks</h2>
     <p>Add an HTTPS endpoint under Settings &gt; Webhooks (or <code>submitfleet webhooks add URL --events campaign.*,submission.published</code>) and SubmitFleet POSTs a signed <a href="https://cloudevents.io">CloudEvent</a> when a campaign starts, pauses, resumes, is canceled or completes, and when a submission needs you, is submitted, goes live, is rejected, fails or is removed. Verify the <code>webhook-signature</code> header with the endpoint's <code>whsec_</code> secret (<a href="https://www.standardwebhooks.com">Standard Webhooks</a>). Failed deliveries are retried for about three days.</p>
 
+    <h2 id="chat">Use it from ChatGPT or Claude</h2>
+    <p>The MCP server is <code>https://submitfleet.pwa.pit.world/mcp</code>. In ChatGPT (Business, Enterprise or Edu, on the web): open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a>, press plus, <b>Add custom MCP server</b>, paste the address, choose OAuth and sign in with your SubmitFleet account. In Claude: Settings, Connectors, <b>Add custom connector</b>, the same address. Anything that changes something asks you first.</p>
+
     <h2 id="submit">Submit directories in bulk</h2>
     <p>Know places we do not list? Paste them on the <a href="/submit">submit page</a>, one or up to 5,000 at a time, with no account. Home pages and submit pages both work; a link straight to the form is the best lead. Every site is read before it is listed. From a script: <code>curl --data-binary @list.txt -H 'content-type: text/plain' https://submitfleet.pwa.pit.world/api/v1/submit</code>, or JSON <code>{"urls": [...]}</code>. The answer says what became of each address: <code>queued</code>, <code>waiting</code>, <code>listed</code>, <code>read</code> or <code>rejected</code>. The MCP tool is <code>submitfleet_directories_submit</code>.</p>
 

@@ -42,7 +42,7 @@ const TYPES: Record<string, string> = {
 // pit.world: the footer's newsletter form POSTs to pit.world/api/subscribe (connect-src),
 // falling back to a plain form POST to pit.world/subscribe without script (form-action).
 export const PAGE_CSP =
-  "default-src 'self'; script-src 'self' https://crawlproof.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://crawlproof.com https://pit.world; font-src 'self'; frame-src https://crawlproof.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://pit.world http://127.0.0.1:* http://localhost:*";
+  "default-src 'self'; script-src 'self' https://crawlproof.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://crawlproof.com https://pit.world; font-src 'self'; frame-src https://crawlproof.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://pit.world http://127.0.0.1:* http://localhost:* https://chatgpt.com https://claude.ai https://claude.com";
 
 /** PAGE_CSP plus a per-response nonce in script-src, for the footer's inline subscribe script. */
 export function pageCsp(nonce?: string): string {
@@ -462,12 +462,25 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   });
 
   // ── OAuth 2.1 for the CLI ──
-  app.get('/.well-known/oauth-authorization-server', (c) => c.json(oauth.metadata(origin(c))));
+  // Chat apps look these up from their own servers and, some of them, from the browser.
+  const open = { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=300' };
+  app.get('/.well-known/oauth-authorization-server', (c) => c.json(oauth.metadata(origin(c)), 200, open));
+  for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) app.get(path, (c) => c.json(oauth.resourceMetadata(origin(c)), 200, open));
+  app.post('/oauth/register', async (c) => {
+    c.header('cache-control', 'no-store');
+    try {
+      if (limited(c, 'oreg', 30, 60)) throw new SubmitFleetError('invalid_request', 'too many requests');
+      return c.json(await oauth.registerClient(fleet.db, (await c.req.json().catch(() => ({}))) as Record<string, unknown>), 201);
+    } catch (e) {
+      if (!(e instanceof SubmitFleetError)) throw e;
+      return c.json({ error: e.code, error_description: e.message }, 400);
+    }
+  });
   app.get('/oauth/authorize', async (c) => {
     const q = c.req.query();
     let params;
     try {
-      params = oauth.validateAuthorizeParams(q);
+      params = await oauth.validateAuthorizeParams(fleet.db, q, origin(c));
     } catch (e) {
       return html(c, page('error.html').replace('{{MESSAGE}}', escapeHtml(e instanceof Error ? e.message : 'invalid request')), 400);
     }
@@ -479,7 +492,9 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
     return html(
       c,
       page('authorize.html')
-        .replaceAll('{{CLIENT}}', escapeHtml(oauth.OAUTH_CLIENTS[params.clientId]!.name))
+        .replaceAll('{{CLIENT}}', escapeHtml(params.client.name))
+        .replace('{{WHERE}}', params.client.local ? 'on your computer' : `at <b>${escapeHtml(params.client.host)}</b>`)
+        .replace('{{ONLY_IF}}', params.client.local ? 'you just started this sign-in from that program' : `you just connected SubmitFleet there yourself`)
         .replaceAll('{{EMAIL}}', escapeHtml(user.email))
         .replace('{{HIDDEN}}', hidden),
     );
@@ -489,7 +504,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
     const user = await sessionUser(c);
     const f = await c.req.parseBody();
     const get = (k: string) => (typeof f[k] === 'string' ? (f[k] as string) : undefined);
-    const p = oauth.validateAuthorizeParams({ response_type: 'code', code_challenge_method: 'S256', client_id: get('client_id'), redirect_uri: get('redirect_uri'), code_challenge: get('code_challenge'), state: get('state') });
+    const p = await oauth.validateAuthorizeParams(fleet.db, { response_type: 'code', code_challenge_method: 'S256', client_id: get('client_id'), redirect_uri: get('redirect_uri'), code_challenge: get('code_challenge'), state: get('state') }, origin(c));
     const target = new URL(p.redirectUri);
     if (get('decision') !== 'allow') {
       target.searchParams.set('error', 'access_denied');
@@ -497,6 +512,8 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
       target.searchParams.set('code', await oauth.issueCode(fleet.db, user.id, p.clientId, p.redirectUri, p.challenge));
     }
     if (p.state) target.searchParams.set('state', p.state);
+    // RFC 9207: who is answering, so a chat app cannot be handed another server's code.
+    target.searchParams.set('iss', origin(c));
     return c.redirect(target.toString(), 302);
   });
   const tokenBody = async (c: Context): Promise<Record<string, string>> => {
@@ -510,6 +527,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
     const b = await tokenBody(c);
     try {
       if (limited(c, 'token', 60, 10)) throw new SubmitFleetError('invalid_request', 'too many requests');
+      oauth.checkResource(b.resource, origin(c));
       if (b.grant_type === 'authorization_code') {
         return c.json(await oauth.exchangeCode(fleet.db, { code: b.code ?? '', client_id: b.client_id ?? '', redirect_uri: b.redirect_uri ?? '', code_verifier: b.code_verifier ?? '' }));
       }

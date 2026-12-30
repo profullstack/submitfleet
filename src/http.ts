@@ -175,7 +175,11 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     const origin = c.req.header('origin');
     if (origin && !allowed.has(origin) && !sameOrigin(c)) return c.json({ error: 'origin_not_allowed' }, 403);
     const r = await resolveActor(fleet, c);
-    if (!r) return c.json({ error: 'unauthorized' }, 401);
+    if (!r) {
+      // A chat app starts its sign-in from this header.
+      if (new URL(c.req.url).pathname === '/mcp') c.header('www-authenticate', `Bearer resource_metadata="${(opts.publicOrigin ?? requestOrigin(c)).replace(/\/+$/, '')}/.well-known/oauth-protected-resource", scope="submitfleet"`);
+      return c.json({ error: 'unauthorized' }, 401);
+    }
     if (r.viaCookie && !['GET', 'HEAD'].includes(c.req.method) && !sameOrigin(c)) return c.json({ error: 'origin_not_allowed' }, 403);
     c.set('actor', r.actor);
     await next();

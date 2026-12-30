@@ -629,4 +629,14 @@ CREATE INDEX discovery_hosts_next ON discovery_hosts (state, next_at);
 
 CREATE INDEX discovery_hosts_revisited ON discovery_hosts (revisited_at)`,
   },
+  {
+    // Chat apps (ChatGPT, Claude) register themselves before a person signs in through them.
+    version: 20,
+    sql: `CREATE TABLE oauth_clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  redirect_uris_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`,
+  },
 ];

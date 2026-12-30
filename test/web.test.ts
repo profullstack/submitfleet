@@ -292,6 +292,67 @@ describe('OAuth 2.1 for the CLI', () => {
   });
 });
 
+describe('signing in from ChatGPT and Claude', () => {
+  const chatgpt = 'https://chatgpt.com/connector_platform_oauth_redirect';
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const bare = { cookie: false, origin: null } as const;
+  const register = (redirect_uris: unknown, extra: object = {}) => req('POST', '/oauth/register', { client_name: 'ChatGPT', redirect_uris, ...extra }, bare);
+  const mcp = (token?: string, method = 'tools/list') =>
+    app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }) });
+
+  it('walks from a 401 to a working tool list', async () => {
+    const refused = await mcp();
+    expect(refused.status).toBe(401);
+    const url = /resource_metadata="([^"]+)"/.exec(refused.headers.get('www-authenticate') ?? '')![1]!;
+    const res = await (await req('GET', new URL(url).pathname, undefined, bare)).json();
+    expect(res).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
+    expect(await (await req('GET', '/.well-known/oauth-protected-resource/mcp', undefined, bare)).json()).toEqual(res);
+    const meta = await (await req('GET', '/.well-known/oauth-authorization-server', undefined, bare)).json();
+    expect(meta).toMatchObject({ registration_endpoint: `${ORIGIN}/oauth/register`, authorization_response_iss_parameter_supported: true, token_endpoint_auth_methods_supported: ['none'] });
+
+    const client = await (await register([chatgpt], { client_name: 'ChatGPT<script>' })).json();
+    expect(client).toMatchObject({ client_name: 'ChatGPTscript', token_endpoint_auth_method: 'none' });
+    jar.clear();
+    await req('POST', '/api/auth/magic', { email: 'chat@example.com' });
+    await req('POST', '/api/auth/link', { token: tokenFrom(mails.at(-1)!) });
+    const q = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: chatgpt, code_challenge: challenge, code_challenge_method: 'S256', state: 'st', resource: res.resource });
+    const consent = await req('GET', `/oauth/authorize?${q}`);
+    expect(await consent.text()).toContain('at <b>chatgpt.com</b>');
+    // The browser blocks the way back after the form unless the policy names it.
+    expect(consent.headers.get('content-security-policy')).toMatch(/form-action[^;]*https:\/\/chatgpt\.com/);
+    const form = { client_id: client.client_id, redirect_uri: chatgpt, code_challenge: challenge, state: 'st', decision: 'allow' };
+    const back = new URL((await req('POST', '/oauth/authorize', form, { form: true })).headers.get('location')!);
+    expect(back.origin + back.pathname).toBe(chatgpt);
+    expect(back.searchParams.get('iss')).toBe(ORIGIN);
+    const token = { grant_type: 'authorization_code', code: back.searchParams.get('code')!, client_id: client.client_id, redirect_uri: chatgpt, code_verifier: verifier, resource: res.resource };
+    const t = await (await req('POST', '/oauth/token', token, { form: true, ...bare })).json();
+    const list = await (await mcp(t.access_token)).json();
+    const tools = list.result.tools as { name: string; annotations: { readOnlyHint: boolean } }[];
+    // ChatGPT asks the person before any tool that is not marked read-only.
+    for (const name of ['submitfleet_campaign_run', 'submitfleet_product_batch_launch', 'submitfleet_directories_submit']) expect(tools.find((x) => x.name === name)!.annotations.readOnlyHint).toBe(false);
+    // A form from another site cannot answer for the person.
+    expect((await req('POST', '/oauth/authorize', form, { form: true, origin: 'https://evil.example' })).status).toBe(403);
+  });
+
+  it('refuses other redirects, secrets, another server and a redirect that was not registered', async () => {
+    for (const uri of ['https://evil.example/cb', 'https://chatgpt.com.evil.example/connector_platform_oauth_redirect', 'https://chatgpt.com/share/x', 'https://chatgpt.com/connector/oauth/../../share', 'javascript:alert(1)', 'http://10.0.0.1/cb', `${chatgpt}#x`]) {
+      expect((await register([uri])).status, uri).toBe(400);
+    }
+    expect((await register([])).status).toBe(400);
+    expect((await register([chatgpt], { token_endpoint_auth_method: 'client_secret_post' })).status).toBe(400);
+    for (const ok of ['https://chatgpt.com/connector/oauth/abc_123', 'https://claude.ai/api/mcp/auth_callback', 'http://localhost:1234/callback']) expect((await register([ok])).status, ok).toBe(201);
+    const { client_id } = await (await register(['http://localhost:1234/callback'])).json();
+    const ask = (over: Record<string, string>) => req('GET', `/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id, redirect_uri: 'http://localhost:999/callback', code_challenge: challenge, code_challenge_method: 'S256', ...over })}`);
+    jar.clear();
+    expect((await ask({})).status).toBe(302);
+    expect((await ask({ redirect_uri: chatgpt })).status).toBe(400);
+    expect((await ask({ redirect_uri: 'http://localhost:999/other' })).status).toBe(400);
+    expect((await ask({ resource: 'https://other.example/mcp' })).status).toBe(400);
+    expect((await ask({ client_id: 'constructor' })).status).toBe(400);
+  });
+});
+
 describe('assisted flow over HTTP', () => {
   it('a signed-in owner adds a product, launches, and marks a submission', async () => {
     jar.clear();
