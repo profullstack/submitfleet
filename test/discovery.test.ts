@@ -123,6 +123,35 @@ describe('the discovery queue', () => {
   let h: Harness;
   afterEach(() => h?.cleanup());
 
+  it('answers for every address handed in, and tries the form a deep link names', async () => {
+    h = await harness();
+    const d = h.fleet.discovery;
+    const r = await d.submit(['toolpile.example/hidden-form', 'https://www.toolpile.example/', 'plain.example', 'twitter.com', 'not an address', 'javascript:alert(1)', '']);
+    expect(r).toMatchObject({ accepted: 2, queued: 2, rejected: 4 });
+    // Home first, then the page that was named, though nothing on the home page links to it.
+    const home = HOME.replace('<a href="/submit">Submit your tool</a>', '');
+    const f = site({ 'https://toolpile.example/': home, 'https://toolpile.example/hidden-form': FORM });
+    const row = (await d.claim(10)).find((x) => x.host === 'toolpile.example')!;
+    expect(await d.read(f, row)).toMatchObject({ state: 'directory', promoted: true });
+    expect(f.asked).toEqual(['https://toolpile.example/', 'https://toolpile.example/hidden-form']);
+    expect((await h.fleet.catalogGet('toolpile-example')).submission_url).toBe('https://toolpile.example/hidden-form');
+    expect((await d.submit(['toolpile.example', 'plain.example'])).results.map((x) => x.status)).toEqual(['listed', 'waiting']);
+    // Read and turned down once: the bare name is not read again, its submit page is.
+    await d.read(site({ 'https://plain.example/': '<title>Plain</title><p>Hello there</p>' }), { host: 'plain.example', role: 'candidate', url: null, destination_id: null });
+    expect((await d.submit(['plain.example'])).results[0]).toMatchObject({ status: 'read' });
+    expect((await d.submit(['plain.example/submit'])).queued).toBe(1);
+  });
+
+  it('takes a list over the public API as JSON or plain text', async () => {
+    h = await harness();
+    const app = buildApp(h.fleet, { publicOrigin: 'http://localhost', crawlGate: null });
+    const post = (type: string, body: string) => app.request('/api/v1/submit', { method: 'POST', headers: { 'content-type': type }, body });
+    expect(await (await post('text/plain', 'one.example\r\n\r\ntwo.example/submit\n')).json()).toMatchObject({ queued: 2 });
+    expect(await (await post('application/json', JSON.stringify({ urls: ['one.example', 'three.example'] }))).json()).toMatchObject({ queued: 1, waiting: 1 });
+    expect((await post('application/json', '{"urls":[]}')).status).toBe(400);
+    expect((await post('text/plain', 'x.example\n'.repeat(5001))).status).toBe(400);
+  });
+
   it('adds a directory it read to the catalog with a guess, and queues what the page points at', async () => {
     h = await harness();
     const d = h.fleet.discovery;

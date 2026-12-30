@@ -24,7 +24,7 @@ describe('bundled catalog', () => {
   it('imports the curated catalog idempotently without enabling automation', async () => {
     h = await harness([fakeAdapter()]);
     const first = await h.fleet.loadBundledCatalog();
-    expect(first.created + first.updated).toBe(339 + 224 + 452);
+    expect(first.created + first.updated).toBe(339 + 224 + 463);
     // A bundled record can say that a free listing depends on a badge.
     expect((await h.fleet.catalogGet('promptfrenzy-com')).badge_program).toBe('required');
     expect((await h.fleet.catalogGet('pit-world')).badge_program).toBeNull();

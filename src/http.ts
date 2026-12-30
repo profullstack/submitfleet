@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Mailer } from './mail.js';
 import { requestOrigin, clientIp, mountWeb, resolveActor, sameOrigin, WEB_ROOT } from './web.js';
 import { allow } from './auth.js';
+import { SUBMIT_MAX } from './discovery.js';
 import { buildMcpServer } from './mcp.js';
 import { createCrawlGate, type CrawlGate } from './crawl-gate.js';
 import { x402Gateway } from '@profullstack/x402-gateway/hono';
@@ -134,6 +135,15 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   app.get('/api/v1/daemon', async (c) => c.json(await fleet.discoveryStatus(), 200, { 'cache-control': 'no-store' }));
   // What /status shows, as JSON: counts, directory names and times. No customer, product or workspace.
   app.get('/api/v1/status', async (c) => c.json(await fleet.publicStatus(), 200, { 'cache-control': 'public, max-age=10', 'access-control-allow-origin': '*' }));
+  // Directories handed in by anyone, one address or thousands: JSON { urls: [...] } or plain text, one per line. No account.
+  app.post('/api/v1/submit', async (c) => {
+    if (!allow(`submit:${clientIp(c)}`, 60, 10 * 60_000)) throw new SubmitFleetError('rate_limited', 'too many submissions; wait a few minutes, or send up to 5,000 addresses in one');
+    if (Number(c.req.header('content-length') ?? 0) > 2_000_000) throw new SubmitFleetError('invalid_request', 'send at most 5,000 addresses at a time');
+    const plain = (c.req.header('content-type') ?? '').startsWith('text/plain');
+    const urls = plain ? (await c.req.text()).split(/\r?\n/).map((l) => l.trim().slice(0, 2000)).filter(Boolean) : (await body(c, z.object({ urls: z.array(z.string().max(2000)) }))).urls;
+    if (!urls.length || urls.length > SUBMIT_MAX) throw new SubmitFleetError('invalid_request', `send between 1 and ${SUBMIT_MAX} addresses`);
+    return c.json(await fleet.discovery.submit(urls, { via: 'submit page' }), 202);
+  });
   app.get('/readyz', async (c) => {
     const checks = await fleet.doctor();
     const ready = checks.find((x) => x.check === 'database')?.ok === true;

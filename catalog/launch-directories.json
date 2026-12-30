@@ -1,8 +1,8 @@
 {
-  "source": "https://stencilpad.com/ (launch directories footer strip); 3 added 2026-12-29 from the https://aiphototools.top/ footer; 7 agent-friendly directories added 2026-12-30 from their own submit pages",
+  "source": "https://stencilpad.com/ (launch directories footer strip); 3 added 2026-12-29 from the https://aiphototools.top/ footer; 7 agent-friendly directories added 2026-12-30 from their own submit pages; 11 badge-for-free directories added 2026-12-30",
   "license": "facts-only",
   "synced_on": "2026-12-30",
-  "count": 452,
+  "count": 463,
   "destinations": [
     {
       "slug": "peerbear-io",
@@ -64,11 +64,12 @@
       "name": "LaunchRanked",
       "type": "product-launch-site",
       "website_url": "https://launchranked.com/",
-      "submission_url": "https://launchranked.com/list-your-directory",
+      "submission_url": "https://launchranked.com/launch",
       "logo_url": "https://www.google.com/s2/favicons?domain=launchranked.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "buildway-cc",
@@ -88,9 +89,10 @@
       "website_url": "https://aitevon.com/",
       "submission_url": "https://aitevon.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=aitevon.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "thetoolsverse-com",
@@ -275,9 +277,10 @@
       "website_url": "https://twelve.tools/",
       "submission_url": "https://twelve.tools/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=twelve.tools&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "shipboost-io",
@@ -814,9 +817,10 @@
       "website_url": "https://shipscroll.com/",
       "submission_url": "https://shipscroll.com/dashboard/products/new",
       "logo_url": "https://www.google.com/s2/favicons?domain=shipscroll.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free; a badge on your site makes the link dofollow",
+      "categories": [],
+      "badge_program": "offered"
     },
     {
       "slug": "tooltrim-com",
@@ -1485,9 +1489,10 @@
       "website_url": "https://aisaasdir.com/",
       "submission_url": "https://aisaasdir.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=aisaasdir.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "aihunt-one",
@@ -2376,9 +2381,10 @@
       "website_url": "https://www.appgeolist.com/",
       "submission_url": "https://www.appgeolist.com/submit.html",
       "logo_url": "https://www.google.com/s2/favicons?domain=appgeolist.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site; goes live after about three months",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "tools-catalog-com",
@@ -2431,9 +2437,10 @@
       "website_url": "https://altimateguide.com/",
       "submission_url": "https://altimateguide.com/request-inclusion",
       "logo_url": "https://www.google.com/s2/favicons?domain=altimateguide.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "aidirecto-com",
@@ -2662,9 +2669,10 @@
       "website_url": "https://goodlistai.com/",
       "submission_url": "https://goodlistai.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=goodlistai.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "launched-tools",
@@ -2860,9 +2868,10 @@
       "website_url": "https://www.outrank.co.in/",
       "submission_url": "https://www.outrank.co.in/",
       "logo_url": "https://www.google.com/s2/favicons?domain=outrank.co.in&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site; 10-day queue",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "fuelfeed-io",
@@ -2970,9 +2979,10 @@
       "website_url": "https://fazier.com/",
       "submission_url": "https://fazier.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=fazier.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "nicklaunches-com",
@@ -3058,9 +3068,10 @@
       "website_url": "https://hicyou.com/",
       "submission_url": "https://hicyou.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=hicyou.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free; a badge on your site makes the link dofollow",
+      "categories": [],
+      "badge_program": "offered"
     },
     {
       "slug": "submithunt-com",
@@ -3069,9 +3080,10 @@
       "website_url": "https://www.submithunt.com/",
       "submission_url": "https://www.submithunt.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=submithunt.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free; a badge on your site shortens the wait and makes the link dofollow",
+      "categories": [],
+      "badge_program": "offered"
     },
     {
       "slug": "saascity-io",
@@ -3245,9 +3257,10 @@
       "website_url": "https://saascubes.com/",
       "submission_url": "https://saascubes.com/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=saascubes.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "super-launch-app",
@@ -3487,9 +3500,10 @@
       "website_url": "https://theaitoolsdir.com/",
       "submission_url": "https://theaitoolsdir.com/submit/?tier=free",
       "logo_url": "https://www.google.com/s2/favicons?domain=theaitoolsdir.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "thesaasdir-com",
@@ -3498,9 +3512,10 @@
       "website_url": "https://thesaasdir.com/",
       "submission_url": "https://thesaasdir.com/submit/",
       "logo_url": "https://www.google.com/s2/favicons?domain=thesaasdir.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "themicrosaasdir-com",
@@ -3564,9 +3579,10 @@
       "website_url": "https://saaslineup.com/",
       "submission_url": "https://saaslineup.com/submit/?tier=free",
       "logo_url": "https://www.google.com/s2/favicons?domain=saaslineup.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "lift-off-sh",
@@ -3608,9 +3624,10 @@
       "website_url": "https://thedevtoolslist.com/",
       "submission_url": "https://thedevtoolslist.com/submit/",
       "logo_url": "https://www.google.com/s2/favicons?domain=thedevtoolslist.com&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "thedevtoolsindex-com",
@@ -4114,9 +4131,10 @@
       "website_url": "https://indieshowcase.io/",
       "submission_url": "https://indieshowcase.io/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=indieshowcase.io&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "producthot-com",
@@ -4312,9 +4330,10 @@
       "website_url": "https://indielaunch.dev/",
       "submission_url": "https://indielaunch.dev/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=indielaunch.dev&sz=64",
-      "pricing": "unknown",
-      "pricing_note": null,
-      "categories": []
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "sharefast-co",
@@ -4996,6 +5015,155 @@
       "badge_program": "required",
       "description": "Directory of sites that publish RSS, with an OPML list of every member.",
       "eligibility": "RSS feed required: the page must link to iheartrss.com and advertise an RSS 2.0 feed (not Atom) in its head."
+    },
+    {
+      "slug": "aat-ee",
+      "name": "aat.ee",
+      "type": "product-launch-site",
+      "website_url": "https://www.aat.ee/",
+      "submission_url": "https://www.aat.ee/projects/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=aat.ee&sz=64",
+      "categories": [],
+      "pricing": "free",
+      "pricing_note": "Free queue; with a badge the launch is in 2 days",
+      "badge_program": "offered"
+    },
+    {
+      "slug": "aiagentswatch-com",
+      "name": "AI Agents Watch",
+      "type": "directory",
+      "website_url": "https://aiagentswatch.com/",
+      "submission_url": "https://aiagentswatch.com/submit/",
+      "logo_url": "https://www.google.com/s2/favicons?domain=aiagentswatch.com&sz=64",
+      "categories": [
+        "ai"
+      ],
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site; the submission is an email",
+      "badge_program": "required",
+      "eligibility": "AI agents."
+    },
+    {
+      "slug": "askpdf-top",
+      "name": "AskPDF",
+      "type": "directory",
+      "website_url": "https://askpdf.top/",
+      "submission_url": "https://askpdf.top/submit-tool",
+      "logo_url": "https://www.google.com/s2/favicons?domain=askpdf.top&sz=64",
+      "categories": [],
+      "pricing": "free",
+      "pricing_note": "Free; an optional link back gets priority review",
+      "badge_program": "offered"
+    },
+    {
+      "slug": "launchwharf-com",
+      "name": "LaunchWharf",
+      "type": "product-launch-site",
+      "website_url": "https://launchwharf.com/",
+      "submission_url": "https://launchwharf.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=launchwharf.com&sz=64",
+      "categories": [],
+      "pricing": "free",
+      "pricing_note": "Free line of 14 days or more; a badge keeps the link dofollow",
+      "badge_program": "offered"
+    },
+    {
+      "slug": "siftspindle-com",
+      "name": "Siftspindle",
+      "type": "directory",
+      "website_url": "https://siftspindle.com/",
+      "submission_url": "https://siftspindle.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=siftspindle.com&sz=64",
+      "categories": [
+        "ai"
+      ],
+      "pricing": "free",
+      "pricing_note": "Free; an optional badge gets a faster review",
+      "badge_program": "offered"
+    },
+    {
+      "slug": "stacksnob-com",
+      "name": "StackSnob",
+      "type": "directory",
+      "website_url": "https://www.stacksnob.com/",
+      "submission_url": "https://www.stacksnob.com/submit/?tier=free",
+      "logo_url": "https://www.google.com/s2/favicons?domain=stacksnob.com&sz=64",
+      "categories": [
+        "ai",
+        "developer-tools"
+      ],
+      "pricing": "free",
+      "pricing_note": "Free with a badge on your site, or 5 votes or 2 reviews",
+      "badge_program": "required"
+    },
+    {
+      "slug": "turnthetag-com",
+      "name": "Turn the Tag",
+      "type": "directory",
+      "website_url": "https://turnthetag.com/",
+      "submission_url": "https://turnthetag.com/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=turnthetag.com&sz=64",
+      "categories": [
+        "saas"
+      ],
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "badge_program": "required",
+      "eligibility": "SaaS with a public pricing page in US dollars."
+    },
+    {
+      "slug": "alldirectories-org",
+      "name": "All Directories",
+      "type": "directory",
+      "website_url": "https://alldirectories.org/",
+      "submission_url": "https://alldirectories.org/submit/",
+      "logo_url": "https://www.google.com/s2/favicons?domain=alldirectories.org&sz=64",
+      "categories": [],
+      "pricing": "free",
+      "pricing_note": "Free; the badge is optional",
+      "badge_program": "offered",
+      "eligibility": "Directories and launch sites only."
+    },
+    {
+      "slug": "formac-app",
+      "name": "Formac",
+      "type": "directory",
+      "website_url": "https://formac.app/",
+      "submission_url": "https://formac.app/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=formac.app&sz=64",
+      "categories": [],
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "badge_program": "required",
+      "eligibility": "Mac apps only."
+    },
+    {
+      "slug": "serverdex-io",
+      "name": "Serverdex",
+      "type": "directory",
+      "website_url": "https://serverdex.io/",
+      "submission_url": "https://serverdex.io/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=serverdex.io&sz=64",
+      "categories": [
+        "developer-tools"
+      ],
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "badge_program": "required",
+      "eligibility": "MCP servers only."
+    },
+    {
+      "slug": "wheretosubmit-org",
+      "name": "Where To Submit",
+      "type": "directory",
+      "website_url": "https://wheretosubmit.org/",
+      "submission_url": "https://wheretosubmit.org/submit",
+      "logo_url": "https://www.google.com/s2/favicons?domain=wheretosubmit.org&sz=64",
+      "categories": [],
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site",
+      "badge_program": "required",
+      "eligibility": "Directories and launch sites only."
     }
   ]
 }

@@ -1967,10 +1967,11 @@
       "website_url": "https://postmake.io/",
       "submission_url": "https://postmake.io/submit",
       "logo_url": "https://www.google.com/s2/favicons?domain=postmake.io&sz=64",
-      "pricing": "unknown",
-      "pricing_note": "$149",
+      "pricing": "free",
+      "pricing_note": "Free with a badge or link back on your site; from $49 without it",
       "domain_rating": 23,
-      "categories": []
+      "categories": [],
+      "badge_program": "required"
     },
     {
       "slug": "space-bandits",

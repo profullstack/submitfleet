@@ -1,0 +1,16 @@
+/* The mass submit page. Colors and buttons come from site.css. */
+.ms { max-width: 820px; padding-bottom: 48px; }
+.ms h1 { margin: 36px 0 10px; font-size: 34px; letter-spacing: -0.02em; }
+.ms-lead { margin: 0 0 20px; font-size: 17px; color: var(--fg-2); }
+.ms-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px 20px; margin-top: 16px; min-width: 0; }
+.ms-card h2 { margin: 0 0 6px; font-size: 19px; }
+.ms-card label[for] { display: block; margin-bottom: 8px; font-weight: 600; }
+.ms textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 12px; font: 16px/1.5 var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--radius-sm); }
+.ms textarea:focus-visible, .ms-file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ms-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.ms-file { position: relative; margin: 0; }
+.ms-file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 0; }
+.ms details { border-top: 1px solid var(--line); padding: 10px 0; }
+.ms summary { cursor: pointer; font-weight: 600; }
+.ms-list { margin: 8px 0 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; font-size: 14px; }
+.ms-list li { padding: 3px 0; overflow-wrap: anywhere; }
