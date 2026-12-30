@@ -612,4 +612,9 @@ CREATE INDEX campaign_targets_destination ON campaign_targets (destination_id)`,
     sql: `UPDATE directory_memory SET outlook = 'works'
   WHERE outlook = 'unclear' AND destination_id IN (SELECT destination_id FROM auto_runs WHERE status = 'submitted' AND confirmation IS NOT NULL)`,
   },
+  {
+    // The status page counts runs by the hour.
+    version: 18,
+    sql: `CREATE INDEX auto_runs_started ON auto_runs (started_at)`,
+  },
 ];

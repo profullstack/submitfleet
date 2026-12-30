@@ -31,7 +31,7 @@ Live at https://submitfleet.pwa.pit.world.
   listing form) and whether a free listing depends on a badge (`badge_program`). Measured on 660 directories
   the runner had already tried: a blind pick works 9% of the time, a `likely` one about half. The automatic
   runner tries `likely` ones first; its own result, not the guess, is what the catalog calls automatic.
-  Status: `GET /api/v1/daemon`.
+  Live numbers: the public page `/status` (JSON at `GET /api/v1/status`); the daemon's own view at `GET /api/v1/daemon`.
 - **Automatic submissions:** only where a destination's API permits it and an adapter has been proven
   against it. Today that is **0 of 1008** (`submitfleet coverage report`); the TinyLaunch adapter is
   contract-tested but has not made a live submission yet.
