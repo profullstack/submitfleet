@@ -1,14 +1,18 @@
 /**
  * Finding more places to submit to, all the time.
  *
- * A queue of hosts (`discovery_hosts`) fed from four directions, and one reader that works it:
+ * A queue of hosts (`discovery_hosts`) fed from six directions, and one reader that works it:
  *
  * - Lists: pages that list many directories (bundled in catalog/discovery-seeds.json). Every site
  *   they link to is a candidate.
  * - Badges: a product listed in a directory often wears that directory's "Featured on" badge, and the
  *   badges of every other directory it is in. So each directory's listed products are read once, and
  *   the badges on their pages name new directories, the kind that list for free against a badge.
+ * - Revisits: every known directory is read again, daily while it lists products not seen before, so the queue
+ *   never runs dry.
  * - Links: directories link to each other; a linked host whose name says "directory" gets a look.
+ * - Our own crawlers: pit.world's pitbot reads the web at large and hands over what looks like a directory
+ *   (POST /api/v1/submit, via pitbot); NicheDB's products and companies are walked page by page.
  * - Domains and search: bulk host lists (imported through the worker API) and web search results.
  *
  * The reader fetches a candidate's home page and its submit page (discover-probe.ts) and, when it
@@ -19,7 +23,7 @@
  * Imports here write descriptive fields and the guess. Nothing can enable unattended adapter
  * execution, and a reviewed record is never overwritten.
  */
-import { DIRECTORY_HOST, DIRECTORY_NAME, hostOf, ignoredHost, isBadgeLink, pageLinks, siteCategories, siteName, textUrls, bareHosts, type Link } from './discover-analyze.js';
+import { analyzeHome, DIRECTORY_HOST, DIRECTORY_NAME, hostOf, ignoredHost, isBadgeLink, pageLinks, siteCategories, siteName, textUrls, bareHosts, type Link } from './discover-analyze.js';
 import { failure, probeSite, type PageFetcher, type ProbeResult } from './discover-probe.js';
 import { all, one, run, runAll, type Db, type WriteStmt } from './db.js';
 import { newId, nowIso } from './util.js';
@@ -28,11 +32,15 @@ export type HostRole = 'candidate' | 'product' | 'catalog';
 export type HostState = 'new' | 'directory' | 'not_directory' | 'harvested' | 'blocked' | 'dead' | 'robots' | 'alias';
 
 /** How soon each kind of lead is read: a badge names a directory outright, a bare domain name is a long shot. */
-export const PRIORITY = { catalog: 90, badge: 80, seed: 70, submitted: 65, search: 60, link: 40, product: 20, domains: 10 } as const;
+export const PRIORITY = { catalog: 90, badge: 80, seed: 70, submitted: 65, search: 60, pitbot: 50, link: 40, product: 20, nichedb: 15, domains: 10 } as const;
 export type Source = keyof typeof PRIORITY;
 
 /** Listed products read per directory, for the badges on their pages. */
 const PRODUCTS_PER_DIRECTORY = 12;
+/** Listing pages opened when a known directory is read again, picked from its newest ones. */
+const LISTINGS_PER_VISIT = 4;
+/** Days until a directory is read again: soon when it had products we had not seen, later when it had none. */
+const AGAIN = { fresh: 1, quiet: 4, failed: 14 } as const;
 const DAY = 86_400_000;
 
 export interface Lead {
@@ -49,6 +57,12 @@ export interface SubmitResult {
   url: string;
   status: 'queued' | 'waiting' | 'listed' | 'read' | 'rejected';
   reason?: string;
+}
+
+export interface NichedbItem {
+  id: number;
+  collection: string;
+  data?: { website?: unknown; homepage?: unknown; row?: { url?: unknown } | null } | null;
 }
 
 /** The most addresses one submission takes. */
@@ -193,7 +207,7 @@ export class Discovery {
         await run(this.db, 'UPDATE destinations SET auto_hint = ?, auto_hint_why = ?, badge_program = COALESCE(?, badge_program) WHERE id = ?',
           p.outcome === 'directory' ? p.verdict.hint : 'unlikely', p.outcome === 'directory' ? p.verdict.why : 'no_form', p.verdict.badge, row.destination_id);
       }
-      await this.settle(row.host, 'directory', { verdict: brief, again_in_days: 60 });
+      await this.settle(row.host, 'directory', { verdict: brief, again_in_days: AGAIN.fresh });
       return { host: row.host, state: 'directory', leads, promoted: false };
     }
 
@@ -202,8 +216,67 @@ export class Discovery {
       return { host: row.host, state: p.outcome as HostState, leads, promoted: false };
     }
     const id = await this.promote(row.host, p);
-    await this.settle(row.host, 'directory', { verdict: brief, destination_id: id, again_in_days: 60 });
+    await this.settle(row.host, 'directory', { verdict: brief, destination_id: id, again_in_days: AGAIN.fresh });
     return { host: row.host, state: 'directory', leads, promoted: Boolean(id) };
+  }
+
+  /**
+   * What keeps the crawl going for good. Directories list new products every day, and a product's page wears the
+   * badges of the other directories it is in. So every known directory is read again and again: its home page and
+   * a few of its newest listing pages, for products not seen before.
+   */
+  async claimRevisits(limit: number): Promise<Array<{ host: string; url: string | null }>> {
+    const rows = await all<{ host: string; url: string | null }>(
+      this.db,
+      `SELECT h.host, d.website_url AS url FROM discovery_hosts h LEFT JOIN destinations d ON d.id = h.destination_id
+        WHERE h.state = 'directory' AND h.next_at <= ? ORDER BY h.next_at LIMIT ?`,
+      nowIso(this.now), limit,
+    );
+    const later = new Date(this.now() + 60 * 60_000).toISOString();
+    if (rows.length) await runAll(this.db, rows.map((r) => ({ sql: 'UPDATE discovery_hosts SET next_at = ? WHERE host = ?', args: [later, r.host] })));
+    return rows;
+  }
+
+  /** Reads one known directory again. Never throws; its first verdict and its catalog record stay as they are. */
+  async revisit(f: PageFetcher, row: { host: string; url: string | null }, signal?: AbortSignal): Promise<{ host: string; ok: boolean; pages: number; leads: number }> {
+    let pages = 0;
+    let leads = 0;
+    let again: number = AGAIN.failed;
+    try {
+      const page = await f.text(row.url ?? `https://${row.host}/`, { signal });
+      pages++;
+      const home = analyzeHome(page.text, page.url);
+      if (!home.wall) {
+        const here = hostOf(new URL(page.url).hostname);
+        const outbound = [...home.outbound];
+        for (const url of home.listings.slice(0, 40).sort(() => Math.random() - 0.5).slice(0, LISTINGS_PER_VISIT)) {
+          try {
+            const p = await f.text(url, { signal });
+            pages++;
+            outbound.push(...pageLinks(p.text, p.url).filter((l) => l.host !== here && !l.host.endsWith(`.${here}`)));
+          } catch {
+            // One listing that does not open says nothing about the next.
+          }
+        }
+        leads = await this.add(this.harvest(await this.unseen(outbound), here, true));
+        again = leads ? AGAIN.fresh : AGAIN.quiet;
+      }
+    } catch {
+      // Down or shut to crawlers today: tried again in two weeks.
+    }
+    await run(this.db, 'UPDATE discovery_hosts SET revisited_at = ?, next_at = ? WHERE host = ?', nowIso(this.now), new Date(this.now() + again * DAY).toISOString(), row.host);
+    return { host: row.host, ok: again !== AGAIN.failed, pages, leads };
+  }
+
+  /** The links whose hosts are not in the queue yet, so a sample is never spent on sites read before. */
+  private async unseen(links: Link[]): Promise<Link[]> {
+    const hosts = [...new Set(links.map((l) => l.host))];
+    const known = new Set<string>();
+    for (let i = 0; i < hosts.length; i += 400) {
+      const part = hosts.slice(i, i + 400);
+      for (const r of await all<{ host: string }>(this.db, `SELECT host FROM discovery_hosts WHERE host IN (${part.map(() => '?').join(', ')})`, ...part)) known.add(r.host);
+    }
+    return links.filter((l) => !known.has(l.host));
   }
 
   /** New hosts worth a look, from one page's links to other sites. */
@@ -365,6 +438,50 @@ export class Discovery {
     return { accepted: results.length - n('rejected'), queued: n('queued'), listed: n('listed'), waiting: n('waiting'), read: n('read'), rejected: n('rejected'), results };
   }
 
+  /** One page of NicheDB rows: products lead to the badges on their pages; companies only when their name says directory. */
+  async nichedbLeads(rows: NichedbItem[]): Promise<number> {
+    const leads: Lead[] = [];
+    for (const r of rows) {
+      const url = r.data?.website ?? r.data?.homepage ?? r.data?.row?.url;
+      if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) continue;
+      try {
+        const u = new URL(url);
+        const host = hostOf(u.hostname);
+        const named = DIRECTORY_NAME.test(host.replace(/\.[a-z.]+$/, ''));
+        if (named) leads.push({ host, source: 'nichedb', score: PRIORITY.link, via: `nichedb ${r.collection}` });
+        else if (r.collection !== 'directory') leads.push({ host, url: new URL('/', u).toString(), role: 'product', source: 'nichedb', via: `nichedb ${r.collection}` });
+      } catch {
+        // not an address
+      }
+    }
+    return this.add(leads);
+  }
+
+  /** The catalog as public facts, for NicheDB and anyone else: a page by id, or what changed since a time. */
+  async publicDirectories(opts: { after?: string; since?: string; limit?: number }) {
+    const limit = Math.max(1, Math.min(500, Math.floor(opts.limit ?? 200) || 200));
+    const rows = await all<Record<string, string | number | null>>(
+      this.db,
+      `SELECT d.id, d.slug, d.name, d.canonical_domain, d.website_url, d.submission_url, d.description, d.kind, d.categories_json, d.fee_status, d.fee_conditions,
+          d.badge_program, d.auto_hint, d.auto_hint_why, d.discovered_at, d.updated_at, d.created_at, m.outlook, h.checked_at, h.revisited_at
+        FROM destinations d LEFT JOIN directory_memory m ON m.destination_id = d.id LEFT JOIN discovery_hosts h ON h.host = d.canonical_domain
+        WHERE d.archived = 0 AND d.disabled = 0 AND d.kind IN ('directory', 'launch') AND d.id > ? AND d.updated_at >= ? ORDER BY d.id LIMIT ?`,
+      opts.after ?? '', opts.since ?? '', limit,
+    );
+    const free = (s: unknown) => (s === 'source_labeled_free' || s === 'verified_free' ? 'free' : s === 'paid' ? 'paid' : 'unknown');
+    return {
+      directories: rows.map((r) => ({
+        id: r.id, slug: r.slug, name: r.name, domain: r.canonical_domain, url: r.website_url ?? `https://${r.canonical_domain}/`, submit_url: r.submission_url,
+        kind: r.kind === 'launch' ? 'launch-site' : 'directory', description: r.description, categories: JSON.parse(String(r.categories_json ?? '[]')) as string[],
+        price: free(r.fee_status), price_note: r.fee_conditions, badge: r.badge_program ?? 'none',
+        // `confirmed`: a form filed here by a program was accepted. Otherwise the reader's guess from the page.
+        automatic: r.outlook === 'works' ? 'confirmed' : (r.auto_hint ?? 'unknown'), form: r.outlook && r.outlook !== 'works' && r.outlook !== 'unclear' ? r.outlook : r.auto_hint_why,
+        first_seen_at: r.discovered_at ?? r.created_at, checked_at: r.revisited_at ?? r.checked_at, updated_at: r.updated_at,
+      })),
+      next: rows.length === limit ? String(rows[rows.length - 1]!.id) : null,
+    };
+  }
+
   // ── Numbers ──
 
   async stats() {
@@ -372,7 +489,13 @@ export class Discovery {
     const by = (pred: (r: { state: string; role: string }) => boolean) => rows.filter(pred).reduce((s, r) => s + Number(r.n), 0);
     const found = await all<{ auto_hint: string | null; n: number }>(this.db, "SELECT auto_hint, COUNT(*) AS n FROM destinations WHERE source LIKE 'discovery:%' AND archived = 0 GROUP BY 1");
     const day = new Date(this.now() - DAY).toISOString();
+    const again = (await one<{ known: number; due: number; day: number }>(
+      this.db, "SELECT COUNT(*) AS known, SUM(next_at <= ?) AS due, SUM(revisited_at > ?) AS day FROM discovery_hosts WHERE state = 'directory'", nowIso(this.now), day,
+    ))!;
     return {
+      directories: Number(again.known),
+      revisits_due: Number(again.due ?? 0),
+      revisited_last_day: Number(again.day ?? 0),
       hosts: by(() => true),
       waiting: by((r) => r.state === 'new'),
       waiting_candidates: by((r) => r.state === 'new' && r.role === 'candidate'),

@@ -617,4 +617,16 @@ CREATE INDEX campaign_targets_destination ON campaign_targets (destination_id)`,
     version: 18,
     sql: `CREATE INDEX auto_runs_started ON auto_runs (started_at)`,
   },
+  {
+    // Known directories are read again for what they list now. Until this version their next_at was written and
+    // never acted on: bring it forward to six hours after the first read, which also spreads them over the day.
+    version: 19,
+    sql: `ALTER TABLE discovery_hosts ADD COLUMN revisited_at TEXT;
+
+UPDATE discovery_hosts SET next_at = strftime('%Y-%m-%dT%H:%M:%fZ', checked_at, '+6 hours') WHERE state = 'directory' AND checked_at IS NOT NULL;
+
+CREATE INDEX discovery_hosts_next ON discovery_hosts (state, next_at);
+
+CREATE INDEX discovery_hosts_revisited ON discovery_hosts (revisited_at)`,
+  },
 ];

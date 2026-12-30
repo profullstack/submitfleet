@@ -142,6 +142,66 @@ describe('the discovery queue', () => {
     expect((await d.submit(['plain.example/submit'])).queued).toBe(1);
   });
 
+  it('reads known directories again for products it has not seen, so the queue refills itself', async () => {
+    h = await harness();
+    const d = h.fleet.discovery;
+    const db = h.fleet.db;
+    await d.add([{ host: 'toolpile.example', source: 'seed' }]);
+    await d.read(site({ 'https://toolpile.example/': HOME, 'https://toolpile.example/submit': FORM }), (await d.claim(1))[0]!);
+    // Not due yet, then due.
+    expect(await d.claimRevisits(5)).toEqual([]);
+    await run(db, "UPDATE discovery_hosts SET next_at = '2020-01-01T00:00:00.000Z' WHERE host = 'toolpile.example'");
+    await run(db, "UPDATE discovery_hosts SET state = 'harvested' WHERE role = 'product'");
+    const [due] = await d.claimRevisits(5);
+    expect(due).toMatchObject({ host: 'toolpile.example' });
+    expect(await d.claimRevisits(5)).toEqual([]);
+
+    const home = '<title>ToolPile</title><a href="/tool/alpha">New one</a><a href="/tool/submit">x</a>';
+    const pages = { 'https://toolpile.example/': home, 'https://toolpile.example/tool/alpha': '<a href="https://acmewidget.example/">Visit</a><a href="/tool/other">Other</a>' };
+    expect(await d.revisit(site(pages), due!)).toMatchObject({ ok: true, leads: 1 });
+    expect(await one(db, "SELECT role, state, via FROM discovery_hosts WHERE host = 'acmewidget.example'")).toEqual({ role: 'product', state: 'new', via: 'toolpile.example' });
+    // The same page again has nothing new, and a site that is down waits longest. Neither leaves the catalog.
+    const next = async () => Date.parse((await one<{ next_at: string }>(db, "SELECT next_at FROM discovery_hosts WHERE host = 'toolpile.example'"))!.next_at) - Date.now();
+    const soon = await next();
+    expect(await d.revisit(site(pages), due!)).toMatchObject({ leads: 0 });
+    const quiet = await next();
+    expect(await d.revisit(site({}), due!)).toMatchObject({ ok: false });
+    expect(soon).toBeLessThan(quiet);
+    expect(quiet).toBeLessThan(await next());
+    expect(await d.stats()).toMatchObject({ directories: 1, revisits_due: 0, revisited_last_day: 1 });
+    expect((await h.fleet.catalogGet('toolpile-example')).archived).toBe(false);
+  });
+
+  it('takes leads from pit.world and NicheDB, and serves the catalog as public facts', async () => {
+    h = await harness();
+    const d = h.fleet.discovery;
+    const db = h.fleet.db;
+    const app = buildApp(h.fleet, { publicOrigin: 'http://localhost', crawlGate: null });
+    await app.request('/api/v1/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ urls: ['toolpile.example/submit'], via: 'pitbot' }) });
+    expect(await one(db, 'SELECT source, via, role FROM discovery_hosts')).toEqual({ source: 'pitbot', via: 'pit.world', role: 'candidate' });
+    const item = (id: number, collection: string, data: object) => ({ id, collection, data });
+    expect(await d.nichedbLeads([
+      item(4, 'launches', { website: 'https://acme.example/p?utm=1' }),
+      item(3, 'directory', { row: { url: 'https://plumber.example' } }),
+      item(2, 'directory', { row: { url: 'https://saashub-list.example' } }),
+      item(1, 'mcp', { homepage: null }),
+    ])).toBe(2);
+    expect(await all(db, "SELECT host, role, url FROM discovery_hosts WHERE source = 'nichedb' ORDER BY host")).toEqual([
+      { host: 'acme.example', role: 'product', url: 'https://acme.example/' },
+      { host: 'saashub-list.example', role: 'candidate', url: null },
+    ]);
+    const row = (await d.claim(10)).find((x) => x.host === 'toolpile.example')!;
+    await d.read(site({ 'https://toolpile.example/': HOME, 'https://toolpile.example/submit': FORM }), row);
+    const get = async (q = '') => (await (await app.request(`/api/v1/directories${q}`)).json()) as any;
+    const all1 = await get();
+    expect(all1.directories).toHaveLength(1);
+    expect(all1.directories[0]).toMatchObject({ slug: 'toolpile-example', price: 'free', automatic: 'likely', submit_url: 'https://toolpile.example/submit' });
+    expect(all1.next).toBeNull();
+    expect((await get('?limit=1')).next).toBe(all1.directories[0].id);
+    expect((await get(`?after=${all1.directories[0].id}`)).directories).toEqual([]);
+    expect((await get('?since=2999-01-01')).directories).toEqual([]);
+  });
+
   it('takes a list over the public API as JSON or plain text', async () => {
     h = await harness();
     const app = buildApp(h.fleet, { publicOrigin: 'http://localhost', crawlGate: null });
