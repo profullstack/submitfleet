@@ -45,3 +45,10 @@ rented for that customer alone, and reports what the directory said.
   two on one directory. Customers keep one. `SF_WORKERS` is how many the worker runs (c0mpute allows three rentals).
 - **Evidence.** What a run that was not confirmed was looking at goes to `~/submitfleet-runner/auto-evidence.jsonl`
   (page words, fields, buttons, the site's answers). Write the next engine from that file, not from guesses.
+
+## Handing the browser to the owner
+
+What only a person can finish (a CAPTCHA, a Google sign-in) is "Your turn" in its campaign. When the owner presses
+"Finish in a c0mpute browser", the next free lane takes that submission before the line (`handoff: true` in the job),
+fills in what it can, and posts the rental's control link to `/worker/v1/runs/:id/handoff`. It then waits, up to 25
+minutes, until the owner marks the submission or closes the browser, and stops the rental, which ends the link.

@@ -253,4 +253,52 @@ describe('automatic submission', () => {
     const r = await app.request('/api/v1/overview');
     expect(r.status).toBe(401);
   });
+  it('a directory that keeps failing goes behind the ones that may not', async () => {
+    const a = await customer('a', 2);
+    h.fleet.billing.config.admins = ['u_a', 'u_b'];
+    await h.fleet.auto.set(a, true, true);
+    const now = new Date().toISOString();
+    const c = (await one<{ id: string }>(h.fleet.db, 'SELECT id FROM campaigns'))!.id;
+    await run(h.fleet.db, "INSERT INTO directory_memory (destination_id, outlook, outlook_at) VALUES ('d0', 'works', ?)", now);
+    for (let i = 0; i < 3; i++) await run(h.fleet.db, "INSERT INTO auto_runs (id, workspace_id, campaign_id, intent_id, destination_id, status, worker, engine, lease_expires_at, started_at) VALUES (?, 'a', ?, ?, 'd0', 'failed', 'w', 1, ?, ?)", `r${i}`, c, `x${i}`, now, now);
+    expect((await claim()).destination.slug).toBe('dir-1');
+    expect((await claim()).destination.slug).toBe('dir-0');
+  });
+  it('a campaign says where each submission stands: only what a person can finish is theirs', async () => {
+    const a = await customer('a', 4);
+    const c = (await one<{ id: string }>(h.fleet.db, 'SELECT id FROM campaigns'))!.id;
+    const states = async () => Object.fromEntries((await h.fleet.campaignQueue(a, c)).map((r) => [(r as any).destination, (r as any).auto?.state ?? null]));
+    expect(new Set(Object.values(await states()))).toEqual(new Set([null]));
+    await h.fleet.auto.set(a, true, true);
+    const now = new Date().toISOString();
+    await run(h.fleet.db, "INSERT INTO directory_memory (destination_id, outlook, outlook_at, engine) VALUES ('d0', 'paid', ?, 1), ('d1', 'captcha', ?, 1), ('d2', 'no_form', ?, 1)", now, now, now);
+    expect(await states()).toEqual({ 'dir-0': 'closed', 'dir-1': 'person', 'dir-2': 'closed', 'dir-3': 'queued' });
+    expect(await h.fleet.auto.overview('a')).toMatchObject({ queued: 1, closed: 3, person: 1 });
+  });
+  it('hands the owner the browser for what only they can finish', async () => {
+    const a = await customer('a', 1);
+    await h.fleet.auto.set(a, true, true);
+    const first = await claim();
+    await expect(h.fleet.auto.askBrowser(a, first.intent_id)).rejects.toMatchObject({ code: 'invalid_state' });
+    await worker(`/runs/${first.run_id}/finish`, { status: 'needs_human', reason: 'CAPTCHA on the form', outlook: 'captcha' });
+    await expect(h.fleet.auto.askBrowser({ ...a, role: 'agent' }, first.intent_id)).rejects.toMatchObject({ code: 'owner_required' });
+    expect(await h.fleet.auto.askBrowser(a, first.intent_id)).toMatchObject({ status: 'requested', link: null });
+    expect(await claim()).toBeNull(); // a worker that cannot hand over is not given it
+    const next = async () => (await worker('/claim', { worker: 'w1', handoff: true })).body.job;
+    let job = await next();
+    expect(job).toMatchObject({ intent_id: first.intent_id, handoff: true });
+    // No browser to rent: it is asked for again.
+    await worker(`/runs/${job.run_id}/release`, {});
+    job = await next();
+    const at = new Date(Date.now() + 9e5).toISOString();
+    expect((await worker(`/runs/${job.run_id}/handoff`, { link: 'https://evil.test/browse#b=1', expires_at: at })).status).toBeGreaterThanOrEqual(400);
+    expect((await worker(`/runs/${job.run_id}/handoff`, { link: 'https://c0mpute.com/browse#b=abc', reason: 'CAPTCHA on the form', expires_at: at })).body).toEqual({ open: true });
+    expect(await h.fleet.auto.browserState(a, first.intent_id)).toMatchObject({ status: 'ready', link: 'https://c0mpute.com/browse#b=abc' });
+    await expect(h.fleet.auto.browserState({ ...a, role: 'agent' }, first.intent_id)).rejects.toMatchObject({ code: 'owner_required' });
+    await h.fleet.submissionMark(a, first.intent_id, 'submitted');
+    expect((await worker(`/runs/${job.run_id}/handoff/state`, {})).body).toEqual({ open: false });
+    await worker(`/runs/${job.run_id}/finish`, { status: 'needs_human', reason: 'CAPTCHA on the form', outlook: 'captcha' });
+    expect(await h.fleet.auto.browserState(a, first.intent_id)).toMatchObject({ status: 'closed', link: null });
+    expect(await h.fleet.auto.overview('a')).toMatchObject({ submitted: 1, closed: 0 });
+  });
 });

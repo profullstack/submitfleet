@@ -541,6 +541,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (!firstBoot) await refreshCatalog().catch((e) => log(`catalog refresh failed, the one in the database stays: ${String(e?.message ?? e)}`));
         // Customer webhooks: drain the outbox in the background (once per server, never per request).
         fleet.hooks.start();
+        // Pasted lists of products, launched one after another.
+        void fleet.launchListRun(log);
         // Discovery: finds more places to submit to, as a role of this process (SUBMITFLEET_DISCOVERY=on).
         const discovery = discoveryFromEnv();
         if (discovery) fleet.discoveryDaemon = startDiscovery(fleet, { ...discovery, log: (...a: unknown[]) => void log(`[discovery] ${a.join(' ')}`) });

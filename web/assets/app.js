@@ -89,6 +89,21 @@ const pill = (state, reason) => {
   const [label, color] = STATE[state] || [state, ''];
   return h('span', { class: `pill ${color}`, title: reason || '' }, state === 'failed' && reason && !reason.startsWith('skipped') ? 'Failed' : label);
 };
+// With automatic submission on, a prepared submission is ours to file. Only 'person' asks anything of the owner.
+const AUTO = {
+  queued: ['In line', 'blue'],
+  working: ['Filing now', 'blue'],
+  sent: ['Sent, not confirmed', 'amber'],
+  held: ['Campaign paused', ''],
+  person: ['Your turn', 'amber'],
+  waiting: ['Your turn', 'amber'],
+  closed: ['Cannot be filed', ''],
+};
+const standingPill = (i) => {
+  if (i.state !== 'needs_human' || !i.auto) return pill(i.state, i.reason_code);
+  const [label, color] = AUTO[i.auto.state];
+  return h('span', { class: `pill ${color}`, title: i.auto.why || '' }, label);
+};
 const CHANNELS = [
   ['directory', 'Directories'],
   ['product-launch-site', 'Launch sites'],
@@ -225,7 +240,7 @@ function autoLine(o) {
   if (!parts.length && !o.closed) return null;
   return h('div', { class: 'card' },
     parts.length ? h('p', { class: 'small' }, `${parts.join(' · ')}.`) : null,
-    o.closed ? h('p', { class: 'small' }, h('b', {}, `${fmt(o.closed)} closed to automatic submission: `), o.closed_why.map((w) => `${fmt(w.n)} ${w.why}`).join(' · '), '. Nothing is asked of you; file one by hand from its campaign if you want it.') : null);
+    o.closed ? h('p', { class: 'small' }, h('b', {}, `${fmt(o.closed)} closed to automatic submission: `), o.closed_why.map((w) => `${fmt(w.n)} ${w.why}`).join(' · '), '. ', o.person ? `${fmt(o.person)} of them you can finish yourself: open one under Your turn in its campaign and we hand you a browser with the form filled in.` : 'Nothing is asked of you.') : null);
 }
 
 function productCard(p) {
@@ -249,7 +264,7 @@ function campaignList(campaigns, statuses, products) {
         h('div', {},
           h('div', { class: 'title' }, `${p?.name || 'Campaign'} · ${fmt(total)} destinations`),
           h('div', { class: 'progress', 'data-total': total }, h('i', { class: 'live', 'data-w': live }), h('i', { class: 'sub', 'data-w': sub }), h('i', { class: 'skip', 'data-w': skip })),
-          h('div', { class: 'sub' }, h('span', {}, `${todo} to do · ${sub} submitted · ${live} live`), h('span', {}, `· started ${when(c.created_at)}`))),
+          h('div', { class: 'sub' }, h('span', {}, `${todo} not submitted yet · ${sub} submitted · ${live} live`), h('span', {}, `· started ${when(c.created_at)}`))),
         h('span', { class: 'pill' }, c.status.replace(/_/g, ' '))));
   })));
 }
@@ -399,73 +414,58 @@ function massPastePanel() {
   const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Launch all');
   const summary = h('div', { class: 'small muted' });
   const listEl = h('div', { class: 'list' });
+  // The server keeps the list and works through it, so this page only shows how far it is: close it, reload
+  // it, or lose the connection, and every line is still launched.
+  let rows = [];
+  const show = (l) => {
+    if (rows.length !== l.items.length || rows[0]?.batch !== l.batch_id) {
+      rows = l.items.map((i) => ({ ...batchRow(i.input), batch: l.batch_id, state: null }));
+      listEl.replaceChildren(...rows.map((r) => r.el));
+    }
+    l.items.forEach((i, n) => { if (rows[n].state !== i.state) { rows[n].state = i.state; rows[n].set(i.state, i); } });
+    const count = (...k) => l.items.filter((i) => k.includes(i.state)).length;
+    summary.textContent = `${l.items.length - l.left}/${l.items.length} done: ${count('launched')} launched, ${count('created', 'exists', 'skipped')} nothing new to submit, ${count('failed')} failed.${l.left ? ' You can close this page.' : ''}`;
+    btn.disabled = l.left > 0;
+  };
+  const follow = async () => {
+    for (let first = true; first || listEl.isConnected; first = false) {
+      try {
+        const l = await api('/launch-list');
+        if (!l.items.length) return;
+        show(l);
+        if (!l.left) return;
+      } catch { /* the server is restarting: the list is safe there */ }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  };
   const run = async () => {
-    // Every line is launched. Each one is its own request, so the list has no upper limit
-    // here; it used to be cut to the first 100 without a word, and the rest never ran.
     const urls = [...new Set(area.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
     if (!urls.length) return toast('Paste at least one URL or domain.');
+    if (urls.length > 1000) return toast(`That is ${fmt(urls.length)} lines. Paste up to 1,000 at a time.`);
     btn.disabled = true;
-    area.disabled = true;
-    const rows = new Map();
-    listEl.replaceChildren(...urls.map((u) => { const r = batchRow(u); rows.set(u, r); return r.el; }));
-    let done = 0;
-    let launched = 0;
-    let failed = 0;
-    let noop = 0;
-    const tally = () => (summary.textContent = `${done}/${urls.length} done — ${launched} launched, ${noop} no-op, ${failed} failed`);
-    tally();
-    // One URL, retried on a transient gateway/network error (HTTP 5xx or a dropped connection).
-    // Re-running is idempotent: a URL that already launched comes back as "Already added", so a
-    // retry after a 502 whose work did land is reported truthfully rather than as a failure.
-    // The waits add up to about two minutes: a server that is restarting answers 502 at once,
-    // and three quick tries used to mark every row that came up during a restart as failed.
-    const RETRY_WAITS = [0, 2000, 5000, 10000, 20000, 30000, 45000];
-    const launchOne = async (u, row) => {
-      let lastErr;
-      for (let attempt = 0; attempt < RETRY_WAITS.length; attempt++) {
-        if (attempt) {
-          row.wait(`server busy, trying again in ${Math.round(RETRY_WAITS[attempt] / 1000)}s (${attempt + 1}/${RETRY_WAITS.length})`);
-          await new Promise((r) => setTimeout(r, RETRY_WAITS[attempt]));
-        }
-        try {
-          const { results } = await post('/products/batch', { urls: [u], include_unknown_pricing: unknown.checked });
-          return results[0] || { state: 'failed', error: 'no result' };
-        } catch (e) {
-          lastErr = e;
-          if (!/HTTP 5\d\d|Failed to fetch|NetworkError|load failed/i.test(e.message)) break;
-        }
-      }
-      return { state: 'failed', error: lastErr ? lastErr.message : 'failed' };
-    };
-    let i = 0;
-    const worker = async () => {
-      while (i < urls.length) {
-        const u = urls[i++];
-        const row = rows.get(u);
-        row.set('running');
-        const r = await launchOne(u, row);
-        row.set(r.state, r);
-        if (r.state === 'launched') launched++;
-        else if (r.state === 'failed') failed++;
-        else noop++;
-        done++;
-        tally();
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(3, urls.length) }, worker));
-    btn.disabled = false;
-    area.disabled = false;
-    toast('Batch finished.');
+    summary.textContent = 'Saving the list…';
+    try {
+      show(await post('/launch-list', { urls, include_unknown_pricing: unknown.checked }));
+      area.value = '';
+      toast(`${fmt(urls.length)} saved. Launching them now.`);
+      await follow();
+    } catch (e) {
+      // The list stays in the box, so nothing has to be pasted again.
+      summary.textContent = `Not saved: ${e.message}. Your list is still here; press Launch all again.`;
+      btn.disabled = false;
+    }
   };
   const form = h('form', { class: 'card stack' },
     h('div', { class: 'section-title' }, 'Add many at once'),
-    h('p', { class: 'muted' }, 'One URL or domain per line. Each one is read, created, approved and launched over the free directory and launch-site destinations that fit — no further clicks. Paste the whole list: every line runs, three at a time.'),
+    h('p', { class: 'muted' }, 'One URL or domain per line. Each one is read, created, approved and started on the 150 free directories most likely to take it. No further clicks. The list is saved first, so you can close this page while it runs.'),
     area,
     h('label', { class: 'check' }, unknown, 'Also include directories whose price we have not verified'),
     h('div', { class: 'btn-row' }, btn, summary),
     listEl);
   form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
-  return h('details', { class: 'batch' }, h('summary', {}, 'Have a list? Paste many at once'), form);
+  const box = h('details', { class: 'batch' }, h('summary', {}, 'Have a list? Paste many at once'), form);
+  api('/launch-list').then((l) => { if (l.left) { box.open = true; show(l); void follow(); } }).catch(() => {});
+  return box;
 }
 
 async function listingsCard(id) {
@@ -669,19 +669,20 @@ async function campaignPage(id) {
   const c = status.campaign;
   const p = products.find((x) => x.id === c.product_id) || { name: 'Product' };
   const groups = {
-    todo: (i) => i.state === 'needs_human' || i.state === 'queued' || i.state === 'executing' || i.state === 'uncertain',
+    todo: (i) => i.state === 'needs_human' && (!i.auto || i.auto.state === 'person' || i.auto.state === 'waiting'),
+    line: (i) => ['queued', 'executing', 'uncertain'].includes(i.state) || (i.state === 'needs_human' && !!i.auto && ['queued', 'working', 'sent', 'held'].includes(i.auto.state)),
     submitted: (i) => ['submitted', 'scheduled', 'under_review'].includes(i.state),
     live: (i) => i.state === 'published_verified',
-    closed: (i) => ['failed', 'rejected', 'canceled', 'removal_observed'].includes(i.state),
+    closed: (i) => ['failed', 'rejected', 'canceled', 'removal_observed'].includes(i.state) || (i.state === 'needs_human' && i.auto?.state === 'closed'),
   };
-  let tab = items.some(groups.todo) ? 'todo' : 'submitted';
+  let tab = ['line', 'todo', 'submitted'].find((k) => items.some(groups[k])) || 'submitted';
   let open = null;
   const listEl = h('div', { class: 'list' });
   const tabs = h('div', { class: 'tabs' });
   const counts = () => Object.fromEntries(Object.entries(groups).map(([k, f]) => [k, items.filter(f).length]));
   const drawTabs = () => {
     const n = counts();
-    tabs.replaceChildren(...[['todo', 'To do'], ['submitted', 'Submitted'], ['live', 'Live'], ['closed', 'Skipped']].map(([k, label]) =>
+    tabs.replaceChildren(...[['line', 'Automatic'], ['todo', 'Your turn'], ['submitted', 'Submitted'], ['live', 'Live'], ['closed', 'Skipped']].map(([k, label]) =>
       h('button', { type: 'button', 'aria-selected': String(tab === k), onclick: () => ((tab = k), (open = null), draw()) }, `${label} ${n[k]}`)));
   };
   const progress = h('div', { class: 'progress' });
@@ -695,7 +696,7 @@ async function campaignPage(id) {
     drawTabs();
     drawProgress();
     const shown = items.filter(groups[tab]);
-    listEl.replaceChildren(...(shown.length ? shown.map(row) : [h('div', { class: 'empty muted' }, tab === 'todo' ? 'Nothing left to do here. Nice.' : 'Nothing here yet.')]));
+    listEl.replaceChildren(...(shown.length ? shown.map(row) : [h('div', { class: 'empty muted' }, tab === 'todo' ? 'Nothing needs you.' : 'Nothing here yet.')]));
     if (open) {
       const el = listEl.querySelector(`[data-id="${open}"]`);
       el?.scrollIntoView({ block: 'nearest' });
@@ -721,10 +722,41 @@ async function campaignPage(id) {
       h('div', {}, h('div', { class: 'title' }, i.name),
         h('div', { class: 'sub' }, h('span', {}, channelName(i.channel)), i.domain_rating != null ? h('span', {}, `DR ${i.domain_rating}`) : null, i.monthly_traffic ? h('span', {}, `${fmt(i.monthly_traffic)} visits/mo`) : null,
           i.fit === 'strong' ? h('span', { class: 'pill green' }, 'Good fit') : i.fit === 'weak' ? h('span', { class: 'pill amber' }, i.fit_reason) : null,
+          i.state === 'needs_human' && i.auto?.why ? h('span', {}, i.auto.why) : null,
           i.mode === 'auto' ? h('span', { class: 'pill blue' }, 'automatic') : null, i.listing_url ? h('a', { href: i.listing_url, target: '_blank', rel: 'noopener noreferrer' }, 'listing') : null)),
-      h('div', { class: 'btn-row' }, pill(i.state, i.reason_code), h('button', { class: 'btn sm', type: 'button', onclick: () => ((open = open === i.id ? null : i.id), draw()) }, open === i.id ? 'Close' : 'Open')));
+      h('div', { class: 'btn-row' }, standingPill(i), h('button', { class: 'btn sm', type: 'button', onclick: () => ((open = open === i.id ? null : i.id), draw()) }, open === i.id ? 'Close' : 'Open')));
     if (open === i.id) el.append(kitPanel(i));
     return el;
+  };
+  /** A c0mpute browser with the form filled in, for what only a person can finish. */
+  const finishCard = (i) => {
+    const box = h('div', { class: 'notice info', role: 'status', 'aria-live': 'polite' });
+    const ask = async () => {
+      box.replaceChildren('Asking for a browser…');
+      try { show(await post(`/submissions/${i.id}/browser`, {})); } catch (e) { box.replaceChildren(e.message); }
+    };
+    const start = (said) => box.replaceChildren(h('p', {}, said || `${i.auto.why ? `Stopped here: ${i.auto.why}. ` : ''}We fill in the form, then you finish it in the same browser.`),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', onclick: ask }, 'Finish in a c0mpute browser')));
+    const show = (s) => {
+      if (s.status === 'none') return start();
+      if (s.status === 'closed') return start('That browser is closed. Ask for another one if you still need it.');
+      if (s.status === 'ready') box.replaceChildren(h('p', {}, h('b', {}, 'Your browser is ready. '), s.reason ? `We stopped at: ${s.reason}. ` : '', `Finish there by ${new Date(s.expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, then press Mark submitted.`),
+        h('div', { class: 'btn-row' }, h('a', { class: 'btn primary', href: s.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the browser'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: async () => show(await api(`/submissions/${i.id}/browser`, { method: 'DELETE' })) }, 'Close it')));
+      else box.replaceChildren(s.status === 'working' ? 'Filling in the form. Your browser opens when we get stuck; this takes a few minutes.' : 'You are next. A browser is starting; this takes a few minutes.');
+      setTimeout(look, 4000);
+    };
+    const look = async () => {
+      if (!box.isConnected) return;
+      try {
+        const s = await api(`/submissions/${i.id}/browser`);
+        if (s.status === 'closed') await refresh(true);
+        if (box.isConnected) show(s);
+      } catch { setTimeout(look, 8000); }
+    };
+    start();
+    api(`/submissions/${i.id}/browser`).then((s) => { if (s.status === 'requested' || s.status === 'working' || s.status === 'ready') show(s); }).catch(() => {});
+    return box;
   };
   const kitPanel = (i) => {
     const box = h('div', { class: 'kit' }, h('div', { class: 'muted small' }, 'Loading…'));
@@ -749,16 +781,17 @@ async function campaignPage(id) {
       } else if (i.state === 'needs_human') {
         actions.append(h('span', { class: 'muted small' }, `Waiting on: ${i.reason_code}`));
       }
-      box.replaceChildren(
+      box.replaceChildren(...[
         d.eligibility ? h('div', { class: 'notice info small' }, h('b', {}, 'Who they accept: '), d.eligibility) : null,
         d.pricing_note ? h('div', { class: 'notice warn small' }, h('b', {}, 'Pricing: '), d.pricing_note) : null,
         facts,
+        i.state === 'needs_human' && i.auto?.state === 'person' && i.auto.why !== 'a community, left to people' ? finishCard(i) : null,
         h('ol', {}, kit.steps.map((s) => h('li', {}, s))),
         d.submit_url ? h('div', { class: 'btn-row' }, h('a', { class: 'btn primary', href: d.submit_url, target: '_blank', rel: 'noopener noreferrer' }, `Open ${d.name} ↗`),
           h('button', { class: 'btn', type: 'button', onclick: () => copy(kit.fields.map((f) => `${f.label}: ${f.value}`).join('\n\n'), 'All fields copied') }, 'Copy all fields')) : null,
         h('div', {}, kit.fields.map((f) => h('div', { class: 'field-row' }, h('div', { class: 'k' }, f.label, f.max ? h('span', { class: 'muted' }, ` (≤${f.max})`) : null), h('div', { class: 'v' }, f.value),
           h('button', { class: 'btn sm', type: 'button', onclick: () => copy(f.value, `${f.label} copied`) }, 'Copy')))),
-        actions);
+        actions].filter(Boolean));
     }).catch((e) => box.replaceChildren(h('div', { class: `notice ${e.code === 'payment_required' ? 'info' : 'bad'}` }, e.message),
       ...(e.code === 'payment_required' ? [h('div', { class: 'btn-row' }, upgradeButton('Get Pro'), link('/app/settings', 'Have a code?'))] : [])));
     return box;
@@ -770,14 +803,25 @@ async function campaignPage(id) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   } }, label);
-  open = items.find(groups.todo)?.id || null;
+  // Automatic submission moves things along while the page is open.
+  async function refresh(force) {
+    const fresh = await api(`/campaigns/${id}/queue`).catch(() => null);
+    if (!fresh || (open && !force)) return;
+    items.splice(0, items.length, ...fresh);
+    draw();
+  }
+  const ticking = setInterval(() => {
+    if (!listEl.isConnected) return clearInterval(ticking);
+    if (!document.hidden && !open) void refresh();
+  }, 45_000);
+  if (tab === 'todo') open = items.find(groups.todo)?.id || null;
   draw();
   return h('div', {},
     h('div', { class: 'crumbs' }, link('/app/campaigns', '← Campaigns')),
     pageHead(`${p.name} launch`, `${items.length} destinations · started ${when(c.created_at)}`,
       h('button', { class: 'btn sm', type: 'button', onclick: async () => copy(await api(`/reports/${id}?format=markdown`), 'Report copied as Markdown') }, 'Copy Markdown'),
       exportBtn('csv', 'CSV'), exportBtn('json', 'JSON')),
-    progress, await autoCard(), h('div', { class: 'section-title' }), tabs, listEl);
+    progress, await autoNote(), tabs, listEl);
 }
 
 // ── Destinations ──
@@ -1037,7 +1081,15 @@ async function webhooksCard() {
 }
 
 // ── Automatic submission ──
-const RUN = { submitted: ['Submitted', 'green'], unconfirmed: ['Check it', 'amber'], needs_human: ['Your turn', 'amber'], skipped: ['Skipped', ''], failed: ['Failed', 'red'] };
+const RUN = { submitted: ['Submitted', 'green'], unconfirmed: ['Sent, not confirmed', 'amber'], needs_human: ['Stopped', 'amber'], skipped: ['Skipped', ''], failed: ['Failed', 'red'] };
+/** One line for a campaign's page. The workspace's own run list is in Settings: here it read as this campaign's. */
+async function autoNote() {
+  const a = await api('/auto').catch(() => null);
+  if (!a?.available) return null;
+  if (!a.enabled && !a.elsewhere) return h('div', { class: 'notice warn' }, 'Automatic submission is off, so each of these waits for you. ', link('/app/settings', a.pro ? 'Turn it on in Settings' : 'See what Pro does'), '.');
+  return h('div', { class: 'notice info' }, h('b', {}, 'Automatic submission is on. '), 'We file these for you; only what is under Your turn needs you.',
+    a.now.length ? [' Working now: ', a.now.map((n, k) => [k ? ', ' : '', n.view_url ? h('a', { href: n.view_url, target: '_blank', rel: 'noopener noreferrer' }, n.name) : n.name]), '.'] : null);
+}
 async function autoCard() {
   const box = h('div', { class: 'card stack', id: 'auto' });
   const draw = (a) => {

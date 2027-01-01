@@ -62,6 +62,19 @@ describe('mass paste: productBatchLaunch', () => {
     expect(await all(h.fleet.db, 'SELECT id FROM products')).toHaveLength(1);
   });
 
+  it('a pasted list is kept and launched line by line, and only its owner sees it', async () => {
+    h = await harness();
+    await seedDestinations(h.fleet, h.owner, 2, () => ({ channel: 'directory' }));
+    const l = await h.fleet.launchListAdd(h.owner, { urls: ['acme.example', ' acme.example ', 'not_a_url', 'ok.example'] });
+    expect(l).toMatchObject({ left: 3 });
+    await expect(h.fleet.launchListAdd({ ...h.owner, role: 'agent' }, { urls: ['x.example'] })).rejects.toMatchObject({ code: 'owner_required' });
+    while (await h.fleet.launchListStep());
+    const done = await h.fleet.launchList(h.owner);
+    expect(done.left).toBe(0);
+    expect(done.items.map((i) => i.state)).toEqual(['launched', 'failed', 'launched']);
+    expect((await h.fleet.launchList({ ...h.owner, workspaceId: 'other' })).items).toEqual([]);
+  });
+
   it('reports no-destination products as created, without a campaign', async () => {
     h = await harness();
     // No destinations seeded at all.

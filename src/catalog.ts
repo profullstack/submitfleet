@@ -560,7 +560,8 @@ export function assistedBlockers(d: Destination, policy: AssistedPolicy): string
   if (d.archived) b.push('archived');
   if (d.disabled) b.push('disabled');
   if (!d.submission_url) b.push('no_submission_url');
-  if (d.fee_status === 'paid') b.push('paid_route');
+  // `outlook` is what a run found on the form itself: paid, whatever the catalog was told.
+  if (d.fee_status === 'paid' || d.outlook === 'paid') b.push('paid_route');
   else if (d.fee_status === 'conditional_free') b.push('conditional_free');
   else if (d.fee_status === 'unknown' && !policy.includeUnknownPricing) b.push('pricing_unknown');
   if (d.backlink_required) b.push('backlink_required');

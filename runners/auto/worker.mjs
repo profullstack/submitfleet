@@ -47,7 +47,7 @@ async function api(path, body) {
 }
 
 // Raised when the engine learns something new: what an older one could not finish is then tried once more.
-const ENGINE = 6;
+const ENGINE = 7;
 // One password per address and directory, worked out again each time: nothing to store, and the next product
 // of the same customer can sign in to the account the first one made.
 const passwordFor = (mailbox, host) => `${createHmac('sha256', process.env.SF_ACCOUNT_SECRET || KEY).update(`${mailbox}|${host}`).digest('base64url').slice(0, 16)}a7!Z`;
@@ -133,6 +133,19 @@ const closing = [];
 let stopping = false;
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { stopping = true; await Promise.allSettled(closing.map((f) => f())); process.exit(0); });
 
+const HANDOFF_MS = 25 * 60_000;
+/** The owner asked to finish this one: the browser is theirs, form filled in, until they say how it went. */
+async function handOver(name, job, rental, r) {
+  if (!rental.control) return;
+  const until = Math.min(Date.now() + HANDOFF_MS, rental.expires - 2 * 60_000);
+  try {
+    let s = await api(`/runs/${job.run_id}/handoff`, { link: rental.control, reason: r.reason ?? null, expires_at: new Date(until).toISOString() });
+    log(name, '   handed to the owner');
+    while (s.open && !stopping && Date.now() < until) { await sleep(5000); s = await api(`/runs/${job.run_id}/handoff/state`); }
+    log(name, '   the owner is done with it');
+  } catch (e) { log(name, `   handing over failed: ${e.message}`); }
+}
+
 async function lane(name) {
   let rental = null, owner = null, open = null, touched = false;
   const drop = async () => { if (rental) await clouds.stop(rental.id).then(() => { held.delete(rental.id); note(); }).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
@@ -147,11 +160,11 @@ async function lane(name) {
     let job = null;
     if (stopping) return;
     try {
-      job = (await api('/claim', { worker: name, engine: ENGINE })).job;
+      job = (await api('/claim', { worker: name, engine: ENGINE, handoff: true })).job;
       if (job && stopping) { await api(`/runs/${job.run_id}/release`).catch(() => {}); return; }
       if (!job) { await drop(); if (once) return; await sleep(60_000); continue; }
       // A browser belongs to one customer: its sign-ins never reach the next one.
-      if (rental && (owner !== job.workspace_id || rental.expires - Date.now() < 12 * 60_000)) await drop();
+      if (rental && (owner !== job.workspace_id || rental.expires - Date.now() < (job.handoff ? 40 : 12) * 60_000)) await drop();
       if (!rental) {
         try { rental = await clouds.rent(60); held.add(rental.id); note(); owner = job.workspace_id; log(name, `rented ${rental.id}`); } catch (e) {
           log(name, e.message);
@@ -187,6 +200,7 @@ async function lane(name) {
         }
       }
       log(name, `   ${r.status}: ${r.confirmation ?? r.reason ?? ''}`);
+      if (job.handoff && rental && r.status !== 'submitted') { await handOver(name, job, rental, r); await drop(); }
       keep(job, r);
       await api(`/runs/${job.run_id}/finish`, { status: r.status, reason: r.reason, listing_url: r.listing_url, confirmation: r.confirmation, outlook: r.outlook, recipe: r.status === 'submitted' ? r.recipe : null, account: r.usedAccount ? { email: job.mailbox, username: job.mailbox.split('@')[0].replace(/\W/g, '').slice(0, 15) } : null });
       open = null;

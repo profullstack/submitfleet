@@ -25,7 +25,7 @@ export function c0mpute({ key, base = 'https://c0mpute.com', fetch: f = fetch })
         r = r.rental ?? r;
       }
       if (r.status !== 'running') { await call('POST', `/rentals/${r.id}/stop`).catch(() => {}); throw new BrowserGone('no browser came up'); }
-      return { id: r.id, view: r.browser?.view_link ?? null, expires: Date.parse(r.expires_at ?? '') || Date.now() + minutes * 60_000 };
+      return { id: r.id, view: r.browser?.view_link ?? null, control: r.browser?.link ?? null, expires: Date.parse(r.expires_at ?? '') || Date.now() + minutes * 60_000 };
     },
     stop: (id) => call('POST', `/rentals/${id}/stop`),
     driver: (id) => makeDriver(async (cmd) => {

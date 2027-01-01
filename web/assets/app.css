@@ -95,3 +95,4 @@ details.batch > summary::-webkit-details-marker { display: none; }
 details.batch > summary::before { content: '+ '; }
 details.batch[open] > summary::before { content: '– '; }
 details.batch > form { margin-top: 10px; }
+.progress + .notice { margin-top: 12px; }

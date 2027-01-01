@@ -131,8 +131,8 @@ const BUY_COOKIE = 'sf_buy';
 export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: SubmitFleet, opts: WebOptions): void {
   const files = loadStatic();
   const page = (name: string) => files.get(name)!.body.toString('utf8');
-  // The stylesheet's address changes with its content: browsers keep it for minutes, and a new page needs the new one.
-  const cssHref = `/assets/site.css?v=${createHash('sha256').update(files.get('assets/site.css')!.body).digest('hex').slice(0, 10)}`;
+  // These files' addresses change with their content: browsers keep them for minutes, and a new page needs the new ones.
+  const versioned = ['assets/site.css', 'assets/app.css', 'assets/app.js'].map((f) => [`/${f}"`, `/${f}?v=${createHash('sha256').update(files.get(f)!.body).digest('hex').slice(0, 10)}"`] as const);
   const origin = (c: Context) => opts.publicOrigin ?? requestOrigin(c);
   const rp = (c: Context): auth.RelyingParty => {
     const o = origin(c);
@@ -141,7 +141,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   const html = async (c: Context, body: string, status = 200, nonce?: string) => {
     c.header('content-security-policy', pageCsp(nonce));
     c.header('cache-control', 'no-store');
-    return c.html(await withPitFooter(body.replace('/assets/site.css"', `${cssHref}"`)), status as 200);
+    return c.html(await withPitFooter(versioned.reduce((b, [from, to]) => b.replace(from, to), body)), status as 200);
   };
   const startSession = async (c: Context, userId: string) => {
     const s = await auth.createSession(fleet.db, userId, c.req.header('user-agent') ?? null);
