@@ -25,7 +25,7 @@ importers:
         version: 0.5.1
       '@profullstack/footer':
         specifier: latest
-        version: 0.9.5
+        version: 0.10.2
       '@profullstack/profile':
         specifier: 0.1.6
         version: 0.1.6(@libsql/client@0.18.0)
@@ -42,8 +42,8 @@ importers:
         specifier: 0.2.1
         version: 0.2.1
       '@profullstack/x402-gateway':
-        specifier: ^0.20.0
-        version: 0.20.0
+        specifier: ^0.25.0
+        version: 0.25.0
       '@simplewebauthn/server':
         specifier: ^14.0.3
         version: 14.0.3
@@ -434,8 +434,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@profullstack/footer@0.9.5':
-    resolution: {integrity: sha512-h85M7lXTTA9wrHGEFF02D26tVFL9djZ9CiiMg+X2OJeUQ40CnxNxlpJwnvSXjFaWj2hQBxaEXqcoUnD3LFp36g==}
+  '@profullstack/footer@0.10.2':
+    resolution: {integrity: sha512-J+bUwsnGHnrosB6dD5gjZsBcxOp7/P93U6+YqHUKL0o+Wf/4fhid+hoFzMJEqu/zHlEc5j6PCE5imJhZs6y+VA==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -499,8 +499,8 @@ packages:
     resolution: {integrity: sha512-QHeSkpu4O44oJ620qhQqxqFlD3u/OhupmXRnBHw4MGKuDTa0R+Y/727nnF7psSHxxSfnbWfNuVl15z3IXuaZiw==}
     engines: {node: '>=20'}
 
-  '@profullstack/x402-gateway@0.20.0':
-    resolution: {integrity: sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA==}
+  '@profullstack/x402-gateway@0.25.0':
+    resolution: {integrity: sha512-xgHkJwy3fm1troFXgJJF0iPNksXtdH1JXsIJbmWAeArsdR4Zdy9SpUXD9ee3uGM1PJCXZl2Y5jxXgJpvcg+w+Q==}
     engines: {node: '>=20.11'}
 
   '@rolldown/binding-android-arm-eabi@1.2.13':
@@ -1835,7 +1835,7 @@ snapshots:
       - '@cfworker/json-schema'
       - supports-color
 
-  '@profullstack/footer@0.9.5': {}
+  '@profullstack/footer@0.10.2': {}
 
   '@profullstack/keys@0.1.0': {}
 
@@ -1856,7 +1856,7 @@ snapshots:
 
   '@profullstack/webhooks@0.2.1': {}
 
-  '@profullstack/x402-gateway@0.20.0':
+  '@profullstack/x402-gateway@0.25.0':
     dependencies:
       '@profullstack/keys': 0.1.0
 
