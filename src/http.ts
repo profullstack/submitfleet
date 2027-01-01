@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { Mailer } from './mail.js';
 import { requestOrigin, clientIp, mountWeb, resolveActor, sameOrigin, WEB_ROOT } from './web.js';
 import { allow } from './auth.js';
+import { PLANS } from './billing.js';
+import { PLAN_MAX } from './campaigns.js';
 import { SUBMIT_MAX } from './discovery.js';
 import { buildMcpServer } from './mcp.js';
 import { createCrawlGate, type CrawlGate } from './crawl-gate.js';
@@ -80,7 +82,7 @@ const planBody = z.object({
   earliest_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   latest_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   release_scope: z.string().max(100).optional(),
-  destinations: z.array(z.string()).max(1000).optional(),
+  destinations: z.array(z.string()).max(PLAN_MAX).optional(),
   mode: z.enum(['all', 'auto_only']).optional(),
   channels: z.array(z.string().max(50)).max(20).optional(),
   include_unknown_pricing: z.boolean().optional(),
@@ -297,7 +299,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
   api.post('/billing/checkout', async (c) => {
     const u = await person(c);
     throttle(c, 'checkout', 10, 10);
-    return c.json(await fleet.billing.checkout(u, opts.publicOrigin ?? requestOrigin(c)));
+    const b = await body(c, z.object({ plan: z.enum(PLANS).default('pro') }));
+    return c.json(await fleet.billing.checkout(u, opts.publicOrigin ?? requestOrigin(c), b.plan));
   });
   api.post('/credits/redeem', async (c) => {
     const u = await person(c);
@@ -342,6 +345,11 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     return c.json({ removed: c.req.param('listing') });
   });
   api.post('/products/:id/approve-facts', async (c) => c.json(await fleet.productApproveFacts(A(c), c.req.param('id'))));
+  // Full launch: one step over the whole catalog; call again with `after` = the last answer's `next` until it is null.
+  api.post('/products/:id/full-launch', async (c) => {
+    const b = await body(c, z.object({ after: z.string().max(100).default('') }));
+    return c.json(await fleet.fullLaunch(A(c), c.req.param('id'), b.after));
+  });
   // Mass paste: create, approve and launch a campaign for each URL/domain, with no human step.
   api.post('/products/batch', async (c) => {
     const b = await body(

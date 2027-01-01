@@ -51,6 +51,32 @@ describe('automatic submission', () => {
     expect(await claim()).toBeNull();
     expect((await h.fleet.auto.set(a, true, true)).mailbox).toMatch(/^go-[0-9a-f]{12}@in\.submitfleet\.com$/);
   });
+  it('a full launch queues every directory that fits, in steps, without the cap, and only once', async () => {
+    const a = await customer('a', 1);
+    const now = new Date().toISOString();
+    for (let i = 1; i < 9; i++) {
+      await run(h.fleet.db, "INSERT INTO destinations (id, slug, name, canonical_domain, kind, listing_group, submission_url, fee_status, created_at, updated_at) VALUES (?, ?, ?, ?, 'directory', ?, ?, ?, ?, ?)",
+        `d${i}`, `dir-${i}`, `Dir ${i}`, `dir${i}.example`, `dir${i}.example`, `https://dir${i}.example/submit`, i === 8 ? 'paid' : i % 2 ? 'unknown' : 'source_labeled_free', now, now);
+    }
+    const p = (await h.fleet.productList(a))[0]!.id;
+    await expect(h.fleet.fullLaunch(a, p)).rejects.toMatchObject({ code: 'payment_required' });
+    await h.fleet.rewards.grantProDays('u_a', 90, 'test:full', true);
+    await expect(h.fleet.fullLaunch({ ...a, role: 'agent' }, p)).rejects.toMatchObject({ code: 'owner_required' });
+    const all9 = async () => {
+      let after: string | null = '';
+      let queued = 0;
+      for (let n = 0; after !== null && n < 10; n++) { const r: { queued: number; next: string | null } = await h.fleet.fullLaunch(a, p, after, 3); queued += r.queued; after = r.next; }
+      return queued;
+    };
+    expect(await all9()).toBe(7); // d1 to d7: d0 was already in line, d8 only takes paid listings
+    expect(await all9()).toBe(0);
+    await h.fleet.auto.set(a, true, true);
+    let tried = 0;
+    for (let j = await claim(); j; j = await claim()) { tried++; await worker(`/runs/${j.run_id}/finish`, { status: 'skipped', reason: 'x' }); }
+    expect(tried).toBe(8); // perPeriod is 3
+    await run(h.fleet.db, "UPDATE users SET full_until = ? WHERE id = 'u_a'", new Date().toISOString());
+    expect(await h.fleet.auto.status('a')).toMatchObject({ unlimited: false, left: 3 });
+  });
   it('gives one submission at a time per customer, their own facts and mailbox, and takes turns', async () => {
     const [a, b] = [await customer('a', 3), await customer('b', 3)];
     await h.fleet.auto.set(a, true, true);

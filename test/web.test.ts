@@ -71,7 +71,7 @@ describe('pages', () => {
     expect(res.headers.get('referrer-policy')).toBe('same-origin');
     const html = await res.text();
     expect(html).not.toContain('{{');
-    expect(html).toMatch(/<b>1026<\/b><span>destinations in the catalog/);
+    expect(html).toMatch(/<b>1,026<\/b><span>destinations in the catalog/);
   });
 
   it('the pricing block has a way to start, and /signup is titled as a sign-up', async () => {
@@ -79,9 +79,22 @@ describe('pages', () => {
     const at = landing.indexOf('id="pricing"');
     const pricing = landing.slice(at, landing.indexOf('</section>', at));
     expect(pricing).toContain('href="/signup"');
-    expect(pricing).toMatch(/Start with [0-9]+ free submissions/);
+    expect(pricing).toContain('href="/buy/full"');
+    expect(pricing).toContain('href="/buy/pro"');
     expect(await (await app.request('/signup')).text()).toContain('<title>SubmitFleet: create your account</title>');
     expect(await (await app.request('/login')).text()).toContain('<title>SubmitFleet: sign in</title>');
+  });
+
+  it('/pricing leads with the full launch and a directory count that is never above the real one', async () => {
+    const res = await req('GET', '/pricing');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).not.toContain('{{');
+    const { launchable } = await h.fleet.catalogStats();
+    const shown = Number(/<h1>\$199\. ([\d,]+)\+ directories\.<\/h1>/.exec(html)![1]!.replace(',', ''));
+    expect(shown).toBeGreaterThan(0);
+    expect(launchable - shown).toBeGreaterThanOrEqual(0);
+    expect(launchable - shown).toBeLessThan(100);
   });
 
   it('the app redirects to sign-in when signed out, and pages carry no inline script or style', async () => {
@@ -89,7 +102,7 @@ describe('pages', () => {
     const res = await req('GET', '/app/products');
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/login?next=%2Fapp%2Fproducts');
-    for (const p of ['/', '/login', '/signup', '/auth/link', '/docs']) {
+    for (const p of ['/', '/login', '/signup', '/auth/link', '/docs', '/pricing']) {
       const html = await (await req('GET', p)).text();
       expect(html, p).not.toMatch(/<script>(?!<\/)/);
       expect(html, p).not.toMatch(/\sstyle="/);

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SubmitFleet pricing: ${{FULL_PRICE}} for {{LAUNCHABLE}}+ directories</title>
+<meta name="description" content="Put your product in front of {{LAUNCHABLE}}+ directories and launch sites for ${{FULL_PRICE}}, one payment. Or Pro at ${{PRICE}} for {{PRO_DAYS}} days. Your first {{FREE_SUBMISSIONS}} prepared submissions are free.">
+<meta property="og:title" content="${{FULL_PRICE}} for {{LAUNCHABLE}}+ directories">
+<meta property="og:description" content="One product profile, one payment. We work through the whole catalog and keep the proof.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/pfs-footer.css">
+<script data-site="687dc08f-0b95-44ee-9774-b4d86cd4f932" src="https://crawlproof.com/stats.js" async></script>
+</head>
+<body>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/icon.svg" alt=""> SubmitFleet</a>
+    <nav>
+      <a class="link hide-sm" href="/#how">How it works</a>
+      <a class="link hide-sm" href="/pricing" aria-current="page">Pricing</a>
+      <a class="link hide-sm" href="/docs">Docs</a>
+      <a class="link" href="/login">Sign in</a>
+      <a class="btn primary" href="/signup">Get started</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap pricing-hero">
+    <h1>${{FULL_PRICE}}. {{LAUNCHABLE}}+ directories.</h1>
+    <p class="lead">Describe your product once and pay once. We work through the whole catalog for you and show you what each directory answered.</p>
+  </section>
+  <section class="wrap">{{PLANS}}</section>
+
+  <section class="block wrap">
+    <h2>Compare plans</h2>
+    <div class="table-scroll">
+      <table class="compare">
+        <thead><tr><th scope="col"><span class="sr">Feature</span></th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Full launch</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Price</th><td>$0</td><td>${{PRICE}} once</td><td>${{FULL_PRICE}} once</td></tr>
+          <tr><th scope="row">Runs for</th><td>No limit</td><td>{{PRO_DAYS}} days</td><td>{{FULL_DAYS}} days</td></tr>
+          <tr><th scope="row">Prepared submissions</th><td>{{FREE_SUBMISSIONS}}</td><td>Unlimited</td><td>Unlimited</td></tr>
+          <tr><th scope="row">Directories tried for you</th><td>None</td><td>{{AUTO}} per 30 days</td><td>No cap</td></tr>
+          <tr><th scope="row">Queue the whole catalog in one click</th><td>No</td><td>No</td><td>Yes</td></tr>
+          <tr><th scope="row">Products</th><td>No limit</td><td>No limit</td><td>No limit</td></tr>
+          <tr><th scope="row">CLI, API and MCP server</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="block wrap faq">
+    <h2>Before you pay</h2>
+    <details open><summary>Will I be listed on all {{LAUNCHABLE}}+?</summary><p>No, and nobody can promise that. Each directory decides what it lists. We try every one that fits your product and that a browser can file. So far {{AUTOMATED}} directories have confirmed a submission we filed automatically, and the catalog is still being worked through. Where a site insists on a person, such as a Google sign-in or a CAPTCHA we cannot pass, the submission is prepared for you to paste.</p></details>
+    <details><summary>Where does the number come from?</summary><p>It is counted from the live catalog: directories and launch sites with a submit page, leaving out those we know only take paid listings. Some have not published whether they charge. The full catalog holds {{TOTAL}} destinations, and the <a href="/status">status page</a> shows it growing.</p></details>
+    <details><summary>How long does a full launch take?</summary><p>Days, not minutes. One browser works for you at a time, filing one directory after another. You can watch it, and the results fill in as they arrive.</p></details>
+    <details><summary>Does it renew?</summary><p>No. There is no card on file. When your time is up, your listings, accounts and reports stay yours.</p></details>
+    <details><summary>Are listing fees included?</summary><p>No. We only submit to free listings and never pay a directory for you. If a directory turns out to charge, we stop there.</p></details>
+  </section>
+
+  <section class="block wrap">
+    <div class="cta-band">
+      <div><h2>Launch everywhere for ${{FULL_PRICE}}.</h2><p>Or try {{FREE_SUBMISSIONS}} prepared submissions first. No payment needed.</p></div>
+      <div class="btn-row"><a class="btn primary lg" href="/buy/full">Get the full launch</a></div>
+    </div>
+  </section>
+</main>
+{{FOOTER}}
+</body>
+</html>

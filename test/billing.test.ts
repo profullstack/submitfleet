@@ -77,6 +77,37 @@ describe('billing', () => {
     await billing.checkout(user, ORIGIN);
     expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ amount: 19, accountId: user.id, metadata: { plan: 'pro', days: '30', user_id: user.id } }));
   });
+  it('a full launch costs its own price, and its payment lifts the cap and includes Pro', async () => {
+    await billing.checkout(user, ORIGIN, 'full');
+    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ amount: 199, metadata: { plan: 'full', days: '90', user_id: user.id } }));
+    expect(await billing.isFull(ws)).toBe(false);
+    const paid = event({ checkout_session_id: 'cs_full', metadata: { plan: 'full', days: '90', user_id: user.id } });
+    expect(await (await hook(paid)).json()).toEqual({ granted: true });
+    expect(await (await hook(paid)).json()).toMatchObject({ granted: false });
+    expect(await h.fleet.rewards.plan(user.id)).toMatchObject({ plan: 'full', full_active: true, pro_active: true, days_left: 90 });
+    expect(await billing.isFull(ws)).toBe(true);
+    expect(await billing.isPro(ws)).toBe(true);
+    expect(await h.fleet.auto.status(ws)).toMatchObject({ unlimited: true, left: null });
+  });
+  it('paying for Pro does not give a full launch', async () => {
+    await hook(event());
+    expect(await billing.isFull(ws)).toBe(false);
+  });
+  it('a buy link asks a stranger to sign up, then takes the new account to the payment page once', async () => {
+    const out = await app.request('/buy/full');
+    expect(out.headers.get('location')).toBe('/signup?next=%2Fbuy%2Ffull');
+    const buy = out.headers.getSetCookie().find((c) => c.startsWith('sf_buy='))!.split(';')[0]!;
+    const t = await createEmailToken(h.fleet.db, 'buyer@acme.test', 'login', {});
+    const r = await app.request('/api/auth/link', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ token: t }) });
+    const session = r.headers.getSetCookie().find((c) => c.startsWith('sf_session='))!.split(';')[0]!;
+    const back = await app.request('/app?welcome=1', { headers: { cookie: `${session}; ${buy}` } });
+    expect(back.headers.get('location')).toBe('/buy/full');
+    const pay = await app.request('/buy/full', { headers: { cookie: `${session}; ${buy}` } });
+    expect(pay.headers.get('location')).toBe('https://coinpayportal.com/checkout/cs_1');
+    expect(pay.headers.getSetCookie().join()).toMatch(/sf_buy=;/);
+    expect(checkout).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 199 }));
+    expect((await app.request('/buy/nothing')).headers.get('location')).toBe('/pricing');
+  });
   it('meters nothing without CoinPay keys (self-hosted)', async () => {
     const free = new Billing(h.fleet.db, () => h.fleet.rewards, billingFromEnv({}));
     await free.open(ws, Array.from({ length: 50 }, (_, i) => String(i)));

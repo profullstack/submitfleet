@@ -181,6 +181,8 @@ MIT
 ## Charging
 
 The hosted service meters prepared submissions: `SUBMITFLEET_FREE_SUBMISSIONS` (10) are free, then Pro is
-`SUBMITFLEET_PRO_USD` (19) for `SUBMITFLEET_PRO_DAYS` (30) through CoinPay's hosted checkout. It is on only when
+`SUBMITFLEET_PRO_USD` (19) for `SUBMITFLEET_PRO_DAYS` (30) with `SUBMITFLEET_AUTO_PER_PERIOD` (100) automatic submissions, or a
+Full launch at `SUBMITFLEET_FULL_USD` (199) for `SUBMITFLEET_FULL_DAYS` (90) with no cap and `POST /api/v1/products/:id/full-launch`,
+both through CoinPay's hosted checkout (`/pricing`, `/buy/pro`, `/buy/full`). It is on only when
 `COINPAY_API_KEY` and `COINPAY_WEBHOOK_SECRET` are set, with the business webhook at `/hooks/coinpay`; a self-hosted
 copy without them is not metered.

@@ -100,8 +100,11 @@ export class Auto {
   ) {}
 
   private ago = (days: number) => new Date(this.now() - days * 86_400_000).toISOString();
+  /** Automatic submissions in the current period. What a Full launch filed before it ended is not held against Pro. */
   private async used(ws: string): Promise<number> {
-    return Number((await one<{ n: number }>(this.db, "SELECT COUNT(*) AS n FROM auto_runs WHERE workspace_id = ? AND started_at > ? AND status <> 'released'", ws, this.ago(AUTO_PERIOD_DAYS)))?.n ?? 0);
+    const full = await this.billing().fullUntil(ws);
+    const since = [this.ago(AUTO_PERIOD_DAYS), full && Date.parse(full) <= this.now() ? full : ''].sort().pop()!;
+    return Number((await one<{ n: number }>(this.db, "SELECT COUNT(*) AS n FROM auto_runs WHERE workspace_id = ? AND started_at > ? AND status <> 'released'", ws, since))?.n ?? 0);
   }
 
   // ── The customer's side ──
@@ -110,7 +113,7 @@ export class Auto {
     const s = await one<{ enabled: number; mailbox: string; consent_at: string; forward_to: string | null }>(this.db, 'SELECT enabled, mailbox, consent_at, forward_to FROM auto_settings WHERE workspace_id = ?', ws);
     const pro = await this.billing().isPro(ws);
     const used = await this.used(ws);
-    const admin = await this.billing().isAdmin(ws);
+    const unlimited = await this.billing().isFull(ws);
     const cols = 'r.id, r.status, r.reason, r.listing_url, r.confirmation, r.view_url, r.started_at, r.finished_at, r.intent_id, r.campaign_id, d.name, d.slug';
     const runs = await all<Record<string, unknown>>(this.db, `SELECT ${cols} FROM auto_runs r JOIN destinations d ON d.id = r.destination_id WHERE r.workspace_id = ? AND r.status <> 'released' ORDER BY r.started_at DESC LIMIT 50`, ws);
     return {
@@ -118,11 +121,11 @@ export class Auto {
       enabled: Boolean(s?.enabled),
       pro,
       elsewhere: Boolean(this.config.elsewhere?.includes(ws)),
-      unlimited: admin,
+      unlimited,
       per_period: this.config.perPeriod,
       period_days: AUTO_PERIOD_DAYS,
       used,
-      left: admin ? null : Math.max(0, this.config.perPeriod - used),
+      left: unlimited ? null : Math.max(0, this.config.perPeriod - used),
       mailbox: s?.mailbox ?? null,
       // null: the owner's sign-in email; '': kept, not passed on; else that address.
       forward_to: s?.forward_to ?? null,
@@ -183,7 +186,7 @@ export class Auto {
       const admin = await this.billing().isAdmin(w.workspace_id);
       // A customer's sign-ins live in one browser. Our own workspace has thousands to file, so it gets several.
       if (Number(w.running) >= (admin ? (this.config.lanes ?? 3) : 1)) continue;
-      if (!admin && (await this.used(w.workspace_id)) >= this.config.perPeriod) continue;
+      if (!(await this.billing().isFull(w.workspace_id)) && (await this.used(w.workspace_id)) >= this.config.perPeriod) continue;
       const rows = await all<{ id: string; campaign_id: string; destination_id: string; submission_url: string | null; outlook: string | null; recipe_json: string | null }>(
         this.db,
         `SELECT i.id, i.campaign_id, i.destination_id, d.submission_url, m.outlook, m.recipe_json
