@@ -202,7 +202,7 @@ export class Auto {
   }
 
   /** One submission to do next, for the workspace that has waited longest, or null. */
-  async claim(worker: string, engine = 1, handoff = false): Promise<Job | null> {
+  async claim(worker: string, engine = 1, handoff = false, boot = false): Promise<Job | null> {
     const now = nowIso(this.now);
     this.engine = Math.max(this.engine, engine);
     const n = this.claims++ % EXPLORE_EVERY;
@@ -210,7 +210,8 @@ export class Auto {
     // Half the claims go by campaign, the one that has waited longest first: a campaign started now is seen to move.
     const turn = n === 1 || n === 2;
     // A worker that died leaves its run open. It may have sent the form, so it is never tried again.
-    await run(this.db, "UPDATE auto_runs SET status = 'unconfirmed', reason = 'the browser session ended early', finished_at = ?, view_url = NULL WHERE status = 'running' AND lease_expires_at < ?", now, now);
+    // `boot`: this worker has just started, so a run still open under its name is such a one, whatever its lease says.
+    await run(this.db, "UPDATE auto_runs SET status = 'unconfirmed', reason = 'the browser session ended early', finished_at = ?, view_url = NULL WHERE status = 'running' AND (lease_expires_at < ? OR (? AND worker = ?))", now, now, boot ? 1 : 0, worker);
     await run(this.db, "UPDATE handoffs SET status = 'closed', link = NULL WHERE status IN ('working', 'ready') AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.id = handoffs.run_id AND r.status = 'running')");
     if (handoff) {
       const job = await this.claimHandoff(worker, engine, now);

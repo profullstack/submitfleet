@@ -147,6 +147,8 @@ async function handOver(name, job, rental, r) {
 }
 
 async function lane(name) {
+  // The first time a lane asks, whatever it had open before the program stopped is closed: it must not wait for a timeout.
+  let boot = true;
   let rental = null, owner = null, open = null, touched = false;
   const drop = async () => { if (rental) await clouds.stop(rental.id).then(() => { held.delete(rental.id); note(); }).catch((e) => log(name, `could not stop ${rental.id}: ${e.message}`)); rental = owner = null; };
   closing.push(async () => {
@@ -160,7 +162,8 @@ async function lane(name) {
     let job = null;
     if (stopping) return;
     try {
-      job = (await api('/claim', { worker: name, engine: ENGINE, handoff: true })).job;
+      job = (await api('/claim', { worker: name, engine: ENGINE, handoff: true, boot })).job;
+      boot = false;
       if (job && stopping) { await api(`/runs/${job.run_id}/release`).catch(() => {}); return; }
       if (!job) { await drop(); if (once) return; await sleep(60_000); continue; }
       // A browser belongs to one customer: its sign-ins never reach the next one.
