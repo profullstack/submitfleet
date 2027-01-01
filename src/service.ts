@@ -22,7 +22,7 @@ import { Worker } from './worker.js';
 import { LOCKED_MESSAGE, Vaults } from './vault.js';
 import { Rewards, rewardsDbPath } from './rewards.js';
 import * as listings from './listings.js';
-import { Auto, autoFromEnv, type AutoConfig } from './auto.js';
+import { Auto, autoFromEnv, isBad, type AutoConfig, type Outlook } from './auto.js';
 import { Billing, billingFromEnv, type BillingConfig } from './billing.js';
 import { dataDir } from './config.js';
 import * as ws from './workspaces.js';
@@ -276,6 +276,57 @@ export class SubmitFleet {
     return results;
   };
 
+  /** Keeps a pasted list and launches it in the background: closing the page, or a restart, loses nothing. */
+  launchListAdd = async (a: Actor, input: { urls: string[]; includeUnknownPricing?: boolean }) => {
+    ws.requireOwner(a);
+    const urls = [...new Set(input.urls.map((u) => u.trim()).filter(Boolean))].slice(0, LIST_MAX);
+    if (!urls.length) throw new SubmitFleetError('invalid_request', 'paste at least one URL or domain');
+    const batch = newId('bat');
+    const ts = nowIso(this.now);
+    await this.db.batch(urls.map((url, i) => ({
+      sql: 'INSERT INTO launch_items (id, batch_id, workspace_id, actor_id, position, url, include_unknown, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      args: [newId('lin'), batch, a.workspaceId, a.id, i, url, input.includeUnknownPricing ? 1 : 0, ts],
+    })), 'write');
+    return this.launchList(a);
+  };
+
+  /** The latest pasted list, line by line. */
+  launchList = async (a: Actor) => {
+    const last = await one<{ batch_id: string }>(this.db, 'SELECT batch_id FROM launch_items WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 1', a.workspaceId);
+    if (!last) return { batch_id: null, left: 0, items: [] };
+    const rows = await all<{ url: string; state: string; result_json: string | null }>(this.db, 'SELECT url, state, result_json FROM launch_items WHERE batch_id = ? AND workspace_id = ? ORDER BY position', last.batch_id, a.workspaceId);
+    return {
+      batch_id: last.batch_id,
+      left: rows.filter((r) => r.state === 'queued' || r.state === 'running').length,
+      items: rows.map((r) => ({ input: r.url, ...(r.result_json ? (JSON.parse(r.result_json) as BatchLaunchResult) : {}), state: r.state })),
+    };
+  };
+
+  /** Launches the next line of any pasted list. False when there is none. */
+  launchListStep = async (): Promise<boolean> => {
+    const i = await one<{ id: string; workspace_id: string; actor_id: string; url: string; include_unknown: number }>(this.db, "SELECT * FROM launch_items WHERE state = 'queued' ORDER BY created_at, position LIMIT 1");
+    if (!i) return false;
+    if (!(await run(this.db, "UPDATE launch_items SET state = 'running' WHERE id = ? AND state = 'queued'", i.id))) return true;
+    let r: BatchLaunchResult;
+    try {
+      r = (await this.productBatchLaunch({ workspaceId: i.workspace_id, role: 'owner', id: i.actor_id }, { urls: [i.url], includeUnknownPricing: Boolean(i.include_unknown) }))[0]!;
+    } catch (e) {
+      r = { input: i.url, url: null, state: 'failed', error: e instanceof Error ? e.message : String(e) };
+    }
+    await run(this.db, 'UPDATE launch_items SET state = ?, result_json = ?, finished_at = ? WHERE id = ?', r.state, JSON.stringify(r), nowIso(this.now), i.id);
+    return true;
+  };
+
+  /** Works through pasted lists for as long as the server runs. What a restart cut short is done again: a product already made is reused. */
+  launchListRun = async (log: (m: string) => void = () => {}): Promise<never> => {
+    await run(this.db, "UPDATE launch_items SET state = 'queued' WHERE state = 'running'").catch((e) => log(String(e)));
+    for (;;) {
+      const more = await this.launchListStep().catch((e) => (log(`pasted list: ${e instanceof Error ? e.message : e}`), false));
+      // A launch writes several hundred rows in one go; the pause lets every other request through in between.
+      await new Promise((r) => setTimeout(r, more ? 2000 : 3000));
+    }
+  };
+
   /**
    * One URL's full create-approve-launch chain, writing its outcome into `r`.
    *
@@ -314,7 +365,14 @@ export class SubmitFleet {
     await products.approveProductFacts(this.db, a.workspaceId, productId, a.id);
 
     // 4. Pick the free, fitting destinations — exactly what the launch planner selects by default.
-    const dests = (await this.catalogForProduct(a, productId, { channels, pricing })).filter((d) => d.fit !== 'weak').map((d) => d.slug);
+    // Not the whole catalog: a few browsers file a few thousand a day, so a pasted list starts each product where a
+    // listing is likeliest. Directories known to be shut are left out; the rest is one press of "Queue the whole catalog".
+    const likely = (d: catalog.Destination) => (d.outlook === 'works' ? 2 : !d.outlook && d.auto_hint === 'likely' ? 1 : 0);
+    const dests = (await this.catalogForProduct(a, productId, { channels, pricing }))
+      .filter((d) => d.fit !== 'weak' && !isBad(d.outlook as Outlook))
+      .sort((x, y) => likely(y) - likely(x))
+      .slice(0, BATCH_DIRECTORIES)
+      .map((d) => d.slug);
     r.destinations = dests.length;
     if (dests.length) {
       // 5. Plan, approve and start — no human step. This is the work that must be recorded.
@@ -739,8 +797,10 @@ export class SubmitFleet {
       const d = await catalog.getDestination(this.db, r.destination);
       if (d) fits.set(r.destination, relevance(product, d));
     }
+    const auto = await this.auto.standings(a.workspaceId, campaignId);
     return rows
-      .map((r) => ({ ...r, fit: fits.get(r.destination)?.fit ?? 'general', fit_reason: fits.get(r.destination)?.reason ?? null }))
+      // `auto`: where automatic submission is with it. 'person' is the only one that asks anything of the owner.
+      .map((r) => ({ ...r, auto: auto.automatic ? (auto.of.get(r.id) ?? null) : null, fit: fits.get(r.destination)?.fit ?? 'general', fit_reason: fits.get(r.destination)?.reason ?? null }))
       .sort((x, y) => (rank[x.state] ?? 3) - (rank[y.state] ?? 3) || (fits.get(y.destination)?.score ?? 0) - (fits.get(x.destination)?.score ?? 0) || (y.domain_rating ?? -1) - (x.domain_rating ?? -1));
   };
 
@@ -922,6 +982,10 @@ export class SubmitFleet {
 
 /** The most URLs one productBatchLaunch call will take; the rest of a longer paste is ignored. */
 export const BATCH_MAX = 100;
+/** The most lines one pasted list may have: these are kept and worked through in the background. */
+export const LIST_MAX = 1000;
+/** Directories each product of a pasted list starts with, the likeliest first. */
+const BATCH_DIRECTORIES = 150;
 /** Per-URL time budget for reading the page; after this the product is made from the URL alone. */
 const BATCH_EXTRACT_MS = 6000;
 /** Per-URL time budget for fetching a logo; after this the product simply launches without one. */

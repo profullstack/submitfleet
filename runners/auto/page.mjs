@@ -79,6 +79,9 @@ export const CAPTCHA = `(() => {
   if (hc) return JSON.stringify({ kind: 'hcaptcha', site_key: hc });
   const rc = key('.g-recaptcha[data-sitekey]') || src(/recaptcha\\/(?:api2|enterprise)\\/anchor\\?.*?[?&]k=([0-9A-Za-z_-]{20,})/);
   if (rc) return JSON.stringify({ kind: 'recaptcha_v2', site_key: rc });
+  // One that is not drawn until it is needed: its key is on the page, the script it loaded says which it is.
+  const any = key('[data-sitekey]'), loaded = [...document.scripts].map((x) => x.src).join(' ');
+  if (any) return JSON.stringify({ kind: /turnstile|challenges\\.cloudflare/.test(loaded) ? 'turnstile' : /hcaptcha/.test(loaded) ? 'hcaptcha' : 'recaptcha_v2', site_key: any, invisible: true });
   return 'null';
 })()`;
 /** Runs in the page: hands the solved token to the form, the way the widget itself would. */

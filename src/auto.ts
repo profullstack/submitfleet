@@ -41,6 +41,11 @@ const SQL_REOPEN = "'captcha', 'sso', 'no_form', 'blocked'";
 const SECOND_LOOK = 5;
 /** One claim in this many is spent on a directory nobody has tried yet. */
 const EXPLORE_EVERY = 4;
+/** This many tries in a row without a confirmation, for any product, and a directory goes to the back of the line. */
+const STUCK_AFTER = 3;
+/** How long an owner has to open a browser they asked for, and then to finish in it. */
+const HANDOFF_WAIT_MS = 30 * 60_000;
+const HANDOFF_LEASE_MS = 30 * 60_000;
 /**
  * A run a newer engine may take the place of: one that stopped or broke before anything was sent, and, once, an
  * older engine's form that was never confirmed. `r` is the run, the two parameters are the asking engine.
@@ -71,6 +76,24 @@ export const autoFromEnv = (env: NodeJS.ProcessEnv = process.env): AutoConfig =>
   lanes: Math.max(1, Math.min(12, Math.floor(Number(env.SUBMITFLEET_AUTO_LANES ?? 3)) || 3)),
 });
 
+/** Where a prepared submission stands with automatic submission on. `person`: only its owner can finish it. */
+export interface Standing {
+  state: 'waiting' | 'queued' | 'working' | 'sent' | 'held' | 'person' | 'closed';
+  why: string | null;
+}
+interface StandingRow { mode: string; campaign: string; run: string | null; again: number; paid: number; shut: string | null; reason: string | null }
+/** Shut for everyone, a person included: there is nothing free to file there. */
+const NOTHING_THERE = ['paid', 'no_form'];
+function standing(r: StandingRow, on: boolean): Standing {
+  if (!on || r.mode !== 'assisted') return { state: 'waiting', why: null };
+  if (r.run === 'running') return { state: 'working', why: null };
+  if (r.run === 'unconfirmed' && !r.again) return { state: 'sent', why: null };
+  if (r.campaign !== 'running') return { state: 'held', why: null };
+  if (!r.paid && r.again && !r.shut) return { state: 'queued', why: null };
+  const why = (r.paid || r.shut === 'paid' ? CLOSED.paid : r.shut ? CLOSED[r.shut as Outlook] ?? r.shut : null) ?? plain(r.reason);
+  return { state: r.paid || r.run === 'skipped' || NOTHING_THERE.includes(r.shut ?? '') ? 'closed' : 'person', why };
+}
+
 export interface FinishInput {
   status: RunStatus;
   reason?: string | null;
@@ -90,6 +113,17 @@ const https = (u: string | null | undefined) => {
     return null;
   }
 };
+
+export interface Job {
+  run_id: string;
+  intent_id: string;
+  workspace_id: string;
+  mailbox: string;
+  recipe: unknown;
+  account: { email: string; username: string | null } | null;
+  /** The owner is waiting to finish this one: fill what can be filled, then hand over the browser. */
+  handoff?: boolean;
+}
 
 export class Auto {
   constructor(
@@ -168,12 +202,20 @@ export class Auto {
   }
 
   /** One submission to do next, for the workspace that has waited longest, or null. */
-  async claim(worker: string, engine = 1): Promise<{ run_id: string; intent_id: string; workspace_id: string; mailbox: string; recipe: unknown; account: { email: string; username: string | null } | null } | null> {
+  async claim(worker: string, engine = 1, handoff = false): Promise<Job | null> {
     const now = nowIso(this.now);
     this.engine = Math.max(this.engine, engine);
-    const explore = this.claims++ % EXPLORE_EVERY === EXPLORE_EVERY - 1;
+    const n = this.claims++ % EXPLORE_EVERY;
+    const explore = n === EXPLORE_EVERY - 1;
+    // Half the claims go by campaign, the one that has waited longest first: a campaign started now is seen to move.
+    const turn = n === 1 || n === 2;
     // A worker that died leaves its run open. It may have sent the form, so it is never tried again.
     await run(this.db, "UPDATE auto_runs SET status = 'unconfirmed', reason = 'the browser session ended early', finished_at = ?, view_url = NULL WHERE status = 'running' AND lease_expires_at < ?", now, now);
+    await run(this.db, "UPDATE handoffs SET status = 'closed', link = NULL WHERE status IN ('working', 'ready') AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.id = handoffs.run_id AND r.status = 'running')");
+    if (handoff) {
+      const job = await this.claimHandoff(worker, engine, now);
+      if (job) return job;
+    }
     const waiting = await all<{ workspace_id: string; mailbox: string; running: number }>(
       this.db,
       `SELECT s.workspace_id, s.mailbox, (SELECT COUNT(*) FROM auto_runs r WHERE r.workspace_id = s.workspace_id AND r.status = 'running') AS running
@@ -189,9 +231,14 @@ export class Auto {
       if (!(await this.billing().isFull(w.workspace_id)) && (await this.used(w.workspace_id)) >= this.config.perPeriod) continue;
       const rows = await all<{ id: string; campaign_id: string; destination_id: string; submission_url: string | null; outlook: string | null; recipe_json: string | null }>(
         this.db,
-        `SELECT i.id, i.campaign_id, i.destination_id, d.submission_url, m.outlook, m.recipe_json
+        `WITH ok AS (SELECT destination_id, MAX(started_at) AS at FROM auto_runs WHERE status = 'submitted' GROUP BY 1),
+           stuck AS (SELECT r.destination_id FROM auto_runs r LEFT JOIN ok ON ok.destination_id = r.destination_id
+             WHERE r.status IN ('needs_human', 'failed', 'unconfirmed') AND r.engine >= ? AND (ok.at IS NULL OR r.started_at > ok.at)
+             GROUP BY 1 HAVING COUNT(*) >= ${STUCK_AFTER}),
+           turns AS (SELECT campaign_id, MAX(started_at) AS at FROM auto_runs WHERE workspace_id = ? GROUP BY 1)
+         SELECT i.id, i.campaign_id, i.destination_id, d.submission_url, m.outlook, m.recipe_json
          FROM intents i JOIN campaigns c ON c.id = i.campaign_id JOIN destinations d ON d.id = i.destination_id
-         LEFT JOIN directory_memory m ON m.destination_id = d.id
+         LEFT JOIN directory_memory m ON m.destination_id = d.id LEFT JOIN turns t ON t.campaign_id = c.id
          WHERE i.workspace_id = ? AND i.state = 'needs_human' AND i.mode = 'assisted' AND c.status = 'running'
            AND d.submission_url IS NOT NULL AND d.fee_status <> 'paid'
            AND NOT EXISTS (SELECT 1 FROM auto_runs r WHERE r.intent_id = i.id AND NOT ${again('r')})
@@ -200,10 +247,13 @@ export class Auto {
            AND (m.outlook IS NULL OR m.outlook_at < ? OR m.outlook NOT IN (${SQL_BAD}) OR (m.engine < ? AND m.outlook IN (${SQL_REOPEN})))
          -- Known to work first. Every ${EXPLORE_EVERY}th claim goes to a directory nobody has tried whose HTML says the form
          -- can be filed: without that, new directories wait behind everything that already works.
-         ORDER BY CASE WHEN ? THEN (m.outlook IS NULL AND d.auto_hint = 'likely') ELSE (m.outlook = 'works') END DESC,
+         -- Before all that: a directory that keeps failing, whatever the product, waits behind the ones that may not.
+         ORDER BY (i.destination_id IN (SELECT destination_id FROM stuck)),
+           CASE WHEN ? THEN COALESCE(t.at, '') END, CASE WHEN ? THEN c.created_at END DESC,
+           CASE WHEN ? THEN (m.outlook IS NULL AND d.auto_hint = 'likely') ELSE (m.outlook = 'works') END DESC,
            (m.outlook = 'works') DESC, (m.recipe_json IS NOT NULL) DESC, (m.outlook IS NULL AND d.auto_hint = 'likely') DESC, (d.auto_hint = 'unlikely'),
            (d.kind = 'launch') DESC, (COALESCE(d.domain_rating, 0) >= 80), COALESCE(d.domain_rating, 0) DESC LIMIT 60`,
-        w.workspace_id, engine, engine, this.ago(OUTLOOK_DAYS), engine, explore ? 1 : 0,
+        engine, w.workspace_id, w.workspace_id, engine, engine, this.ago(OUTLOOK_DAYS), engine, turn ? 1 : 0, turn ? 1 : 0, explore ? 1 : 0,
       );
       for (const i of rows) {
         const url = https(i.submission_url);
@@ -222,27 +272,127 @@ export class Auto {
     return null;
   }
 
+  /** A browser an owner asked for comes before the line: someone is waiting for it. One at a time per workspace. */
+  private async claimHandoff(worker: string, engine: number, now: string): Promise<Job | null> {
+    const asked = await all<{ intent_id: string; workspace_id: string; campaign_id: string; destination_id: string; mailbox: string; recipe_json: string | null; running: number }>(
+      this.db,
+      `SELECT h.intent_id, h.workspace_id, i.campaign_id, i.destination_id, s.mailbox, m.recipe_json,
+         (SELECT COUNT(*) FROM auto_runs r WHERE r.workspace_id = h.workspace_id AND r.status = 'running') AS running
+       FROM handoffs h JOIN intents i ON i.id = h.intent_id JOIN auto_settings s ON s.workspace_id = h.workspace_id AND s.enabled = 1
+       JOIN workspaces w ON w.id = h.workspace_id AND w.paused = 0 LEFT JOIN directory_memory m ON m.destination_id = i.destination_id
+       WHERE h.status = 'requested' AND h.requested_at > ? AND i.state = 'needs_human'
+         AND NOT EXISTS (SELECT 1 FROM handoffs x WHERE x.workspace_id = h.workspace_id AND x.status IN ('working', 'ready'))
+         AND NOT EXISTS (SELECT 1 FROM auto_runs x WHERE x.workspace_id = h.workspace_id AND x.destination_id = i.destination_id AND x.status = 'running')
+       ORDER BY h.requested_at LIMIT 20`,
+      new Date(this.now() - HANDOFF_WAIT_MS).toISOString(),
+    );
+    for (const h of asked) {
+      if (this.config.elsewhere?.includes(h.workspace_id) || !(await this.billing().isPro(h.workspace_id))) continue;
+      if (Number(h.running) >= ((await this.billing().isAdmin(h.workspace_id)) ? (this.config.lanes ?? 3) : 1)) continue;
+      const id = newId('run');
+      if (!(await run(this.db, "UPDATE handoffs SET status = 'working', run_id = ? WHERE intent_id = ? AND status = 'requested'", id, h.intent_id))) continue;
+      await run(this.db, "DELETE FROM auto_runs WHERE intent_id = ? AND status <> 'running'", h.intent_id);
+      const n = await run(this.db, `INSERT INTO auto_runs (id, workspace_id, campaign_id, intent_id, destination_id, status, worker, engine, lease_expires_at, started_at)
+        VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING`, id, h.workspace_id, h.campaign_id, h.intent_id, h.destination_id, worker, engine, new Date(this.now() + LEASE_MS).toISOString(), now);
+      if (!n) {
+        await run(this.db, "UPDATE handoffs SET status = 'requested', run_id = NULL WHERE intent_id = ?", h.intent_id);
+        continue;
+      }
+      const account = await one<{ email: string; username: string | null }>(this.db, 'SELECT email, username FROM directory_accounts WHERE workspace_id = ? AND destination_id = ?', h.workspace_id, h.destination_id);
+      return { run_id: id, intent_id: h.intent_id, workspace_id: h.workspace_id, mailbox: h.mailbox, recipe: h.recipe_json ? JSON.parse(h.recipe_json) : null, account, handoff: true };
+    }
+    return null;
+  }
+
+  /** The owner wants to finish this one themselves, in a c0mpute browser with the form already filled in. */
+  async askBrowser(a: Actor, intentId: string) {
+    if (a.role !== 'owner') throw new SubmitFleetError('owner_required', 'only the owner can take over the browser');
+    const i = await ledger.getIntent(this.db, a.workspaceId, intentId);
+    if (i.state !== 'needs_human') throw new SubmitFleetError('invalid_state', `state is ${i.state}`);
+    if (!(await this.on(a.workspaceId))) throw new SubmitFleetError('invalid_state', 'turn automatic submission on in Settings first');
+    const d = await one<{ submission_url: string | null }>(this.db, 'SELECT submission_url FROM destinations WHERE id = ?', i.destination_id);
+    const url = https(d?.submission_url);
+    if (!url || COMMUNITY.test(url.hostname)) throw new SubmitFleetError('invalid_state', 'this one is posted by hand, from your own account');
+    if (await one(this.db, "SELECT 1 AS x FROM auto_runs r WHERE r.intent_id = ? AND r.status = 'running' AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.run_id = r.id)", intentId)) {
+      throw new SubmitFleetError('invalid_state', 'it is being filed right now');
+    }
+    await run(this.db, `INSERT INTO handoffs (intent_id, workspace_id, requested_by, requested_at, status) VALUES (?, ?, ?, ?, 'requested')
+      ON CONFLICT (intent_id) DO UPDATE SET requested_by = excluded.requested_by, requested_at = excluded.requested_at, status = 'requested', run_id = NULL, link = NULL, reason = NULL, expires_at = NULL
+      WHERE handoffs.status NOT IN ('working', 'ready')`, intentId, a.workspaceId, a.id, nowIso(this.now));
+    return this.browserState(a, intentId);
+  }
+
+  /** What the owner sees while they wait. The link opens the browser with full control, so only the owner gets it. */
+  async browserState(a: Actor, intentId: string) {
+    if (a.role !== 'owner') throw new SubmitFleetError('owner_required', 'only the owner can take over the browser');
+    const h = await one<{ status: string; link: string | null; reason: string | null; expires_at: string | null; requested_at: string }>(
+      this.db, 'SELECT status, link, reason, expires_at, requested_at FROM handoffs WHERE intent_id = ? AND workspace_id = ?', intentId, a.workspaceId);
+    if (!h) return { status: 'none' as const, link: null, reason: null, expires_at: null };
+    const late = h.status === 'requested' && Date.parse(h.requested_at) < this.now() - HANDOFF_WAIT_MS;
+    return { status: late ? 'closed' : h.status, link: h.link, reason: h.reason, expires_at: h.expires_at };
+  }
+
+  async closeBrowser(a: Actor, intentId: string) {
+    if (a.role !== 'owner') throw new SubmitFleetError('owner_required', 'only the owner can close the browser');
+    await run(this.db, "UPDATE handoffs SET status = 'closed', link = NULL WHERE intent_id = ? AND workspace_id = ?", intentId, a.workspaceId);
+    return this.browserState(a, intentId);
+  }
+
+  /** The worker has gone as far as it can: here is the browser. */
+  async handOver(runId: string, link: string, reason: string | null, expiresAt: string) {
+    await this.open(runId);
+    const u = https(link);
+    if (u?.protocol !== 'https:' || u.hostname !== 'c0mpute.com' || !u.pathname.startsWith('/browse')) throw new SubmitFleetError('invalid_request', 'not a c0mpute browser link');
+    const until = new Date(Math.min(Date.parse(expiresAt) || 0, this.now() + HANDOFF_LEASE_MS)).toISOString();
+    await run(this.db, "UPDATE handoffs SET status = 'ready', link = ?, reason = ?, expires_at = ? WHERE run_id = ? AND status = 'working'", u.href, reason?.slice(0, 300) ?? null, until, runId);
+    await run(this.db, 'UPDATE auto_runs SET lease_expires_at = ? WHERE id = ?', new Date(this.now() + HANDOFF_LEASE_MS + 5 * 60_000).toISOString(), runId);
+    return this.handedOver(runId);
+  }
+
+  /** Whether the owner still has the browser: no longer once they say how it went, or close it. */
+  async handedOver(runId: string): Promise<{ open: boolean }> {
+    return { open: Boolean(await one(this.db, "SELECT 1 AS x FROM handoffs h JOIN intents i ON i.id = h.intent_id WHERE h.run_id = ? AND h.status = 'ready' AND h.expires_at > ? AND i.state = 'needs_human'", runId, nowIso(this.now))) };
+  }
+
+  private async on(ws: string): Promise<boolean> {
+    const s = await one<{ enabled: number }>(this.db, 'SELECT enabled FROM auto_settings WHERE workspace_id = ?', ws);
+    return Boolean(s?.enabled) && Boolean(this.config.runnerKey) && !this.config.elsewhere?.includes(ws) && (await this.billing().isPro(ws));
+  }
+
+  private standingSql(e: number) {
+    return {
+      cols: `i.mode, c.status AS campaign, r.status AS run, (r.id IS NULL OR ${again('r')}) AS again,
+         (d.submission_url IS NULL OR d.fee_status = 'paid') AS paid,
+         CASE WHEN m.outlook IN (${SQL_BAD}) AND m.outlook_at >= ? AND NOT (m.engine < ? AND m.outlook IN (${SQL_REOPEN})) THEN m.outlook END AS shut,
+         CASE WHEN r.status IN ('needs_human', 'failed', 'skipped') THEN r.reason END AS reason`,
+      from: `FROM intents i JOIN campaigns c ON c.id = i.campaign_id JOIN destinations d ON d.id = i.destination_id
+       LEFT JOIN auto_runs r ON r.intent_id = i.id LEFT JOIN directory_memory m ON m.destination_id = d.id`,
+      args: [e, e, this.ago(OUTLOOK_DAYS), e],
+    };
+  }
+
+  /** Where each prepared submission of a campaign stands, by submission id. */
+  async standings(ws: string, campaignId: string): Promise<{ automatic: boolean; of: Map<string, Standing> }> {
+    const on = await this.on(ws);
+    const q = this.standingSql(await this.newest());
+    const rows = await all<StandingRow & { id: string }>(this.db, `SELECT i.id, ${q.cols} ${q.from} WHERE i.workspace_id = ? AND i.campaign_id = ? AND i.state = 'needs_human'`, ...q.args, ws, campaignId);
+    return { automatic: on, of: new Map(rows.map((r) => [r.id, standing(r, on)])) };
+  }
+
   /**
    * The workspace at a glance. With automatic submission on, a prepared submission is not waiting for its
    * owner: it is in line for a browser, being filed, sent, or closed because the directory cannot be filed
    * automatically (and then it says why).
    */
   async overview(ws: string) {
-    const s = await one<{ enabled: number }>(this.db, 'SELECT enabled FROM auto_settings WHERE workspace_id = ?', ws);
-    const on = Boolean(s?.enabled) && Boolean(this.config.runnerKey) && !this.config.elsewhere?.includes(ws) && (await this.billing().isPro(ws));
-    const e = await this.newest();
-    const rows = await all<{ state: string; mode: string; campaign: string; run: string | null; again: number; paid: number; shut: string | null; reason: string | null; n: number }>(
+    const on = await this.on(ws);
+    const q = this.standingSql(await this.newest());
+    const rows = await all<StandingRow & { state: string; n: number }>(
       this.db,
-      `SELECT i.state, i.mode, c.status AS campaign, r.status AS run, (r.id IS NULL OR ${again('r')}) AS again,
-         (d.submission_url IS NULL OR d.fee_status = 'paid') AS paid,
-         CASE WHEN m.outlook IN (${SQL_BAD}) AND m.outlook_at >= ? AND NOT (m.engine < ? AND m.outlook IN (${SQL_REOPEN})) THEN m.outlook END AS shut,
-         CASE WHEN r.status IN ('needs_human', 'failed', 'skipped') THEN r.reason END AS reason, COUNT(*) AS n
-       FROM intents i JOIN campaigns c ON c.id = i.campaign_id JOIN destinations d ON d.id = i.destination_id
-       LEFT JOIN auto_runs r ON r.intent_id = i.id LEFT JOIN directory_memory m ON m.destination_id = d.id
-       WHERE i.workspace_id = ? GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`,
-      e, e, this.ago(OUTLOOK_DAYS), e, ws,
+      `SELECT i.state, ${q.cols}, COUNT(*) AS n ${q.from} WHERE i.workspace_id = ? GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`,
+      ...q.args, ws,
     );
-    const out = { automatic: on, waiting: 0, queued: 0, working: 0, sent: 0, held: 0, closed: 0, submitted: 0, live: 0, total: 0, closed_why: [] as Array<{ why: string; n: number }> };
+    const out = { automatic: on, waiting: 0, queued: 0, working: 0, sent: 0, held: 0, closed: 0, person: 0, submitted: 0, live: 0, total: 0, closed_why: [] as Array<{ why: string; n: number }> };
     const why = new Map<string, number>();
     for (const r of rows) {
       const n = Number(r.n);
@@ -251,16 +401,11 @@ export class Auto {
       if (['submitted', 'scheduled', 'under_review'].includes(r.state)) { out.submitted += n; continue; }
       if (r.state === 'uncertain') { out.sent += n; continue; }
       if (r.state !== 'needs_human') continue;
-      if (!on || r.mode !== 'assisted') { out.waiting += n; continue; }
-      if (r.run === 'running') out.working += n;
-      else if (r.run === 'unconfirmed' && !r.again) out.sent += n;
-      else if (r.campaign !== 'running') out.held += n;
-      else if (!r.paid && r.again && !r.shut) out.queued += n;
-      else {
-        out.closed += n;
-        const k = (r.paid || r.shut === 'paid' ? CLOSED.paid : r.shut ? CLOSED[r.shut as Outlook] ?? r.shut : null) ?? plain(r.reason);
-        why.set(k, (why.get(k) ?? 0) + n);
-      }
+      const s = standing(r, on);
+      if (s.state !== 'closed' && s.state !== 'person') { out[s.state] += n; continue; }
+      out.closed += n;
+      if (s.state === 'person') out.person += n;
+      why.set(s.why!, (why.get(s.why!) ?? 0) + n);
     }
     out.closed_why = [...why].map(([w, n]) => ({ why: w, n })).sort((a, b) => b.n - a.n).slice(0, 12);
     return out;
@@ -284,6 +429,7 @@ export class Auto {
   async release(runId: string) {
     const r = await this.open(runId);
     await run(this.db, 'DELETE FROM auto_runs WHERE id = ?', r.id);
+    await run(this.db, "UPDATE handoffs SET status = 'requested', run_id = NULL, link = NULL WHERE run_id = ? AND status IN ('working', 'ready')", r.id);
   }
 
   async finish(runId: string, f: FinishInput) {
@@ -297,6 +443,7 @@ export class Auto {
     const reason = f.reason?.slice(0, 300) ?? null;
     const n = await run(this.db, "UPDATE auto_runs SET status = ?, reason = ?, listing_url = ?, confirmation = ?, view_url = NULL, finished_at = ? WHERE id = ? AND status = 'running'", status, reason, listing, confirmation, now, runId);
     if (!n) throw new SubmitFleetError('not_found', 'run');
+    await run(this.db, "UPDATE handoffs SET status = 'closed', link = NULL WHERE run_id = ?", runId);
     if (f.outlook || f.recipe || status === 'submitted') {
       // Which engine saw it: one that has learned more since may open the directory again.
       await run(this.db, `INSERT INTO directory_memory (destination_id, outlook, outlook_at, recipe_json, engine) VALUES (?, ?, ?, ?, ?)

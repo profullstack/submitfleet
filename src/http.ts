@@ -12,7 +12,7 @@ import { SUBMIT_MAX } from './discovery.js';
 import { buildMcpServer } from './mcp.js';
 import { createCrawlGate, type CrawlGate } from './crawl-gate.js';
 import { x402Gateway } from '@profullstack/x402-gateway/hono';
-import { BATCH_MAX, type SubmitFleet } from './service.js';
+import { BATCH_MAX, LIST_MAX, type SubmitFleet } from './service.js';
 import { safeEqual, SubmitFleetError } from './util.js';
 import { OUTLOOKS, RUN_STATUSES } from './auto.js';
 import { directoryMail } from './mail.js';
@@ -212,8 +212,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     await next();
   });
   worker.post('/claim', async (c) => {
-    const b = await body(c, z.object({ worker: z.string().min(1).max(60), engine: z.number().int().min(1).max(1000).default(1) }));
-    const job = await fleet.auto.claim(b.worker, b.engine);
+    const b = await body(c, z.object({ worker: z.string().min(1).max(60), engine: z.number().int().min(1).max(1000).default(1), handoff: z.boolean().default(false) }));
+    const job = await fleet.auto.claim(b.worker, b.engine, b.handoff);
     if (!job) return c.json({ job: null });
     const kit = await fleet.submissionKit({ id: 'auto', role: 'agent', workspaceId: job.workspace_id }, job.intent_id);
     return c.json({ job: { ...job, destination: kit.destination, fields: kit.fields } });
@@ -223,6 +223,12 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     await fleet.auto.watch(c.req.param('id'), b.view_url);
     return c.json({ ok: true });
   });
+  // The form is as far as the worker can take it: the owner gets the browser, and the worker asks when they are done.
+  worker.post('/runs/:id/handoff', async (c) => {
+    const b = await body(c, z.object({ link: z.string().url().max(4000), reason: z.string().max(1000).nullish(), expires_at: z.string().max(40) }));
+    return c.json(await fleet.auto.handOver(c.req.param('id'), b.link, b.reason ?? null, b.expires_at));
+  });
+  worker.post('/runs/:id/handoff/state', async (c) => c.json(await fleet.auto.handedOver(c.req.param('id'))));
   worker.post('/runs/:id/release', async (c) => {
     await fleet.auto.release(c.req.param('id'));
     return c.json({ ok: true });
@@ -364,6 +370,13 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     return c.json({ results }, 201);
   });
 
+  // A list of any length up to LIST_MAX, kept on the server and launched in the background.
+  api.post('/launch-list', async (c) => {
+    const b = await body(c, z.object({ urls: z.array(z.string().max(2000)).min(1).max(LIST_MAX), include_unknown_pricing: z.boolean().optional() }));
+    return c.json(await fleet.launchListAdd(A(c), { urls: b.urls, includeUnknownPricing: b.include_unknown_pricing }), 202);
+  });
+  api.get('/launch-list', async (c) => c.json(await fleet.launchList(A(c))));
+
   api.get('/catalog', async (c) => {
     const list = (k: string) => (c.req.query(k) ? c.req.query(k)!.split(',').filter(Boolean) : undefined);
     if (c.req.query('product')) return c.json(await fleet.catalogForProduct(A(c), c.req.query('product')!, { channels: list('channel'), pricing: list('pricing'), query: c.req.query('q') }));
@@ -446,6 +459,10 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     return c.json(await fleet.badgeAdd(A(c), c.req.param('id'), b.html), 201);
   });
   api.post('/submissions/:id/reconcile', async (c) => c.json({ state: await fleet.submissionReconcile(A(c), c.req.param('id')) }));
+  // A c0mpute browser with the form filled in, for the owner to finish: ask, look, close.
+  api.post('/submissions/:id/browser', async (c) => c.json(await fleet.auto.askBrowser(A(c), c.req.param('id')), 202));
+  api.get('/submissions/:id/browser', async (c) => c.json(await fleet.auto.browserState(A(c), c.req.param('id'))));
+  api.delete('/submissions/:id/browser', async (c) => c.json(await fleet.auto.closeBrowser(A(c), c.req.param('id'))));
   api.post('/submissions/:id/requeue', async (c) => c.json({ requeued: await fleet.submissionRequeue(A(c), c.req.param('id')) }));
   api.post('/submissions/:id/update', async (c) => c.json(await fleet.submissionUpdate(A(c), c.req.param('id')), 409));
   api.post('/submissions/:id/withdraw', async (c) => c.json(await fleet.submissionWithdraw(A(c), c.req.param('id')), 409));

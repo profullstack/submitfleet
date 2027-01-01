@@ -644,4 +644,40 @@ CREATE INDEX discovery_hosts_revisited ON discovery_hosts (revisited_at)`,
     version: 21,
     sql: `ALTER TABLE users ADD COLUMN full_until TEXT`,
   },
+  {
+    // A submission only a person can finish: the worker fills the form, then hands its live browser to the owner.
+    // And a pasted list of products, kept here so it is launched whether or not the page stays open.
+    version: 22,
+    sql: `CREATE TABLE handoffs (
+  intent_id TEXT PRIMARY KEY REFERENCES intents(id),
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  requested_by TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('requested', 'working', 'ready', 'closed')),
+  run_id TEXT,
+  link TEXT,
+  reason TEXT,
+  expires_at TEXT
+);
+
+CREATE INDEX handoffs_status ON handoffs (status, requested_at);
+
+CREATE TABLE launch_items (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  actor_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  include_unknown INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'queued',
+  result_json TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE INDEX launch_items_state ON launch_items (state, created_at, position);
+
+CREATE INDEX launch_items_workspace ON launch_items (workspace_id, created_at)`,
+  },
 ];
