@@ -91,10 +91,13 @@ describe('pages', () => {
     const html = await res.text();
     expect(html).not.toContain('{{');
     const { launchable } = await h.fleet.catalogStats();
-    const shown = Number(/<h1>\$199\. ([\d,]+)\+ directories\.<\/h1>/.exec(html)![1]!.replace(',', ''));
+    const shown = Number(/<h1>\$199 for ([\d,]+)\+ directories<\/h1>/.exec(html)![1]!.replace(',', ''));
     expect(shown).toBeGreaterThan(0);
     expect(launchable - shown).toBeGreaterThanOrEqual(0);
     expect(launchable - shown).toBeLessThan(100);
+    // A new page never meets a stylesheet cached before the deploy.
+    const css = /href="(\/assets\/site\.css\?v=[0-9a-f]+)"/.exec(html)![1]!;
+    expect((await req('GET', css)).status).toBe(200);
   });
 
   it('the app redirects to sign-in when signed out, and pages carry no inline script or style', async () => {

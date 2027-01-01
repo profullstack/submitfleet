@@ -176,8 +176,9 @@ section.block .sub { color: var(--fg-2); max-width: 60ch; font-size: 17px; margi
 .plan.best { border: 2px solid var(--accent); box-shadow: var(--shadow); }
 .plan.best .price b { font-size: 60px; }
 .plan-note { color: var(--muted); font-size: 14px; margin: 18px 0 0; }
-.hero.pricing-hero { padding-block: 64px 36px; }
-.hero.pricing-hero h1 { max-width: none; }
+.hero.pricing-hero { padding-block: 56px 32px; }
+.hero.pricing-hero h1 { max-width: none; margin-bottom: 12px; text-wrap: balance; }
+.hero.pricing-hero p.lead { max-width: none; margin: 0; line-height: 1.45; text-wrap: pretty; }
 .table-scroll { overflow-x: auto; }
 .compare { width: 100%; border-collapse: collapse; font-size: 15px; }
 .compare th, .compare td { text-align: left; padding: 13px 14px; border-bottom: 1px solid var(--line); }
