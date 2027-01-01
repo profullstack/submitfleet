@@ -41,16 +41,17 @@ async function api(path, opts = {}) {
   if (!res.ok) throw Object.assign(new Error((data && (data.message || data.error)) || `HTTP ${res.status}`), { code: data && data.error });
   return data;
 }
-async function upgrade(btn) {
+async function upgrade(btn, plan) {
   btn.disabled = true;
   try {
-    location.assign((await post('/billing/checkout')).url);
+    location.assign((await post('/billing/checkout', { plan })).url);
   } catch (e) {
     btn.disabled = false;
     toast(e.message);
   }
 }
-const upgradeButton = (label) => h('button', { class: 'btn primary', type: 'button', onclick: (e) => upgrade(e.currentTarget) }, label);
+const upgradeButton = (label, plan = 'pro', cls = 'btn primary') => h('button', { class: cls, type: 'button', onclick: (e) => upgrade(e.currentTarget, plan) }, label);
+const fullButton = (plan, cls) => upgradeButton(`Full launch: $${plan.full_price_usd}`, 'full', cls);
 const post = (p, body) => api(p, { method: 'POST', body: JSON.stringify(body ?? {}) });
 
 async function copy(text, label = 'Copied') {
@@ -165,8 +166,8 @@ function planLine(plan) {
   if (!plan || !plan.billing || plan.admin || plan.pro_active) return null;
   return h('div', { class: 'card' },
     h('p', {}, h('span', { class: 'pill' }, 'Free'), ` ${plan.free_left} of ${plan.free_submissions} free prepared submissions left. `,
-      h('b', {}, `Pro is $${plan.price_usd} for ${plan.price_days} days`), ': we submit to directories for you. It does not renew by itself.'),
-    h('div', { class: 'btn-row' }, upgradeButton('Get Pro'), link('/app/settings#code', 'Have a code?')));
+      h('b', {}, `Pro is $${plan.price_usd} for ${plan.price_days} days`), ': we submit to directories for you. ', h('b', {}, `Full launch is $${plan.full_price_usd}`), ': the whole catalog, with no cap. Nothing renews by itself.'),
+    h('div', { class: 'btn-row' }, fullButton(plan), upgradeButton('Get Pro', 'pro', 'btn'), h('a', { href: '/pricing', target: '_blank' }, 'Compare plans'), link('/app/settings#code', 'Have a code?')));
 }
 
 async function home() {
@@ -487,6 +488,40 @@ async function listingsCard(id) {
   return h('div', { class: 'card stack' }, h('p', { class: 'muted small' }, 'The page each directory gave this product. Its own site can show these as badges.'), list, form);
 }
 
+/** Queue every directory in the catalog that fits, a step at a time so the count moves. */
+async function fullLaunchCard(id) {
+  const [plan, auto] = await Promise.all([api('/plan').catch(() => null), api('/auto').catch(() => null)]);
+  if (!plan) return h('div');
+  const said = h('div', { role: 'status', 'aria-live': 'polite' });
+  const title = h('b', {}, 'Launch everywhere. ');
+  if (plan.billing && !plan.admin && !plan.full_active) {
+    return h('div', { class: 'card stack' }, h('p', {}, title, `Full launch queues every directory and launch site that fits this product, with no cap on automatic submissions for ${plan.full_days} days.`),
+      h('div', { class: 'btn-row' }, fullButton(plan), h('a', { href: '/pricing', target: '_blank' }, 'What you get')));
+  }
+  const btn = h('button', { class: 'btn primary', type: 'button' }, 'Queue the whole catalog');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    let after = '';
+    let queued = 0;
+    try {
+      do {
+        said.replaceChildren(h('div', { class: 'notice info' }, `Queuing… ${fmt(queued)} so far. Keep this page open.`));
+        const r = await post(`/products/${id}/full-launch`, { after });
+        queued += r.queued;
+        after = r.next;
+      } while (after);
+      said.replaceChildren(h('div', { class: 'notice ok' }, queued ? `${fmt(queued)} directories are in line. ` : 'Nothing new to queue: this product is already in line everywhere that fits. ', link('/app/campaigns', 'See campaigns')));
+    } catch (e) {
+      said.replaceChildren(h('div', { class: 'notice bad' }, `${e.message} ${queued ? `${fmt(queued)} are already in line. ` : ''}Press the button to carry on.`));
+    }
+    btn.disabled = false;
+  });
+  return h('div', { class: 'card stack' },
+    h('p', {}, title, 'Puts this product in line at every directory and launch site that fits. Starting approves the list. Listing fees: $0. Press it again later to add new directories.'),
+    auto && auto.available && !auto.enabled ? h('div', { class: 'notice warn' }, 'Automatic submission is off, so nothing is sent until you ', link('/app/settings', 'turn it on in Settings'), '.') : null,
+    h('div', { class: 'btn-row' }, btn), said);
+}
+
 async function productPage(id) {
   const [p, campaigns] = await Promise.all([api(`/products/${id}`), api('/campaigns')]);
   const mine = campaigns.filter((c) => c.product_id === id);
@@ -519,7 +554,7 @@ async function productPage(id) {
     root.append(h('div', { class: 'notice warn' }, h('b', {}, 'Review and approve these details. '), 'Every submission uses exactly what you approve here, so check spelling, claims and the description first. ',
       h('div', { class: 'btn-row' }, h('button', { class: 'btn primary sm', type: 'button', onclick: approve }, 'Approve details'))));
   } else {
-    root.append(h('div', { class: 'notice ok' }, `Approved ${when(p.approved_at)}. Editing anything asks you to approve again.`));
+    root.append(h('div', { class: 'notice ok' }, `Approved ${when(p.approved_at)}. Editing anything asks you to approve again.`), await fullLaunchCard(id));
   }
   root.append(
     productForm(p, async (body) => {
@@ -1011,7 +1046,7 @@ async function autoCard() {
     const set = async (enabled) => {
       try { draw(await api('/auto', { method: 'PUT', body: JSON.stringify({ enabled, consent: agree.checked }) })); toast(enabled ? 'On. We start with your oldest open campaign.' : 'Off'); } catch (e) { toast(e.message); }
     };
-    const intro = h('p', {}, h('b', {}, 'We submit for you. '), `A browser of your own, rented on c0mpute, opens each directory, fills in the form with the details you approved, and confirms by email where a site asks for it. Up to ${a.per_period} directories every ${a.period_days} days.`);
+    const intro = h('p', {}, h('b', {}, 'We submit for you. '), `A browser of your own, rented on c0mpute, opens each directory, fills in the form with the details you approved, and confirms by email where a site asks for it. ${a.unlimited ? 'No cap on how many.' : `Up to ${a.per_period} directories every ${a.period_days} days.`}`);
     const limits = h('p', { class: 'muted small' }, 'Some directories will still need you: those with a CAPTCHA, or that only let you sign in with Google or GitHub. We never pay for a listing. A submission counts as done only when the directory says so.');
     if (a.elsewhere) return box.replaceChildren(h('p', {}, h('span', { class: 'pill green' }, 'On'), ' Your running campaigns are already being submitted for you.'));
     if (!a.pro) return box.replaceChildren(intro, limits, h('div', { class: 'btn-row' }, upgradeButton('Get Pro')));
@@ -1040,16 +1075,19 @@ async function planCard() {
   const status = h('div', {});
   const paint = (p) => status.replaceChildren(plan.admin
     ? h('p', {}, h('span', { class: 'pill green' }, 'Admin'), ' Everything, free, with no limits.')
+    : p.full_active
+    ? h('p', {}, h('span', { class: 'pill green' }, 'Full launch'), ` until ${longDate(p.full_until)}. The whole catalog, with no cap on automatic submissions.`)
     : p.pro_active
     ? h('p', {}, h('span', { class: 'pill green' }, 'Pro'), ` until ${longDate(p.pro_until)} (${p.days_left} ${p.days_left === 1 ? 'day' : 'days'} left)`)
     : h('p', {}, h('span', { class: 'pill' }, 'Free'), p.pro_until ? ` Pro ended ${longDate(p.pro_until)}.` : ''));
   paint(plan);
   const buy = plan.billing && !plan.admin
     ? h('div', { class: 'stack' },
-        paid && !plan.pro_active ? h('div', { class: 'notice info' }, 'Thanks. Pro starts as soon as the payment confirms, usually within a few minutes. Reload to check.') : null,
+        paid && !plan.pro_active ? h('div', { class: 'notice info' }, 'Thanks. Your plan starts as soon as the payment confirms, usually within a few minutes. Reload to check.') : null,
         h('p', {}, h('b', {}, `Pro: $${plan.price_usd} for ${plan.price_days} days. `), 'We submit to directories for you, and every other submission is prepared. For all your products. It does not renew by itself.'),
+        h('p', {}, h('b', {}, `Full launch: $${plan.full_price_usd} for ${plan.full_days} days. `), 'Every directory and launch site that fits, with no cap. Includes Pro.'),
         plan.pro_active ? null : h('p', { class: 'muted small' }, `${plan.free_left} of ${plan.free_submissions} free submissions left.`),
-        h('div', { class: 'btn-row' }, upgradeButton(plan.pro_active ? `Add ${plan.price_days} days` : 'Get Pro'), h('span', { class: 'muted small' }, 'Any coin or PayPal, through CoinPay.')))
+        h('div', { class: 'btn-row' }, fullButton(plan), upgradeButton(plan.pro_active ? `Add ${plan.price_days} Pro days` : 'Get Pro', 'pro', 'btn'), h('span', { class: 'muted small' }, 'Any coin or PayPal, through CoinPay.')))
     : null;
   const input = h('input', { type: 'text', name: 'code', placeholder: 'SF-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: 'false', maxlength: 64 });
   const msg = h('div', { role: 'status', 'aria-live': 'polite' });

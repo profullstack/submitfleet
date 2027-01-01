@@ -570,12 +570,19 @@ export function assistedBlockers(d: Destination, policy: AssistedPolicy): string
   return b;
 }
 
+/** SQL over `d` (destinations) and `m` (directory_memory): the same rules as assistedBlockers with unknown pricing included. */
+export const LAUNCHABLE = `(d.archived = 0 AND d.disabled = 0 AND d.submission_url IS NOT NULL AND d.fee_status NOT IN ('paid', 'conditional_free')
+  AND d.backlink_required = 0 AND d.quality_decision <> 'rejected' AND COALESCE(d.channel, CASE d.kind WHEN 'launch' THEN 'product-launch-site' ELSE d.kind END) IN ('directory', 'product-launch-site')
+  AND COALESCE(m.outlook, '') NOT IN ('paid', 'community'))`;
+
 export interface CatalogStats {
   total: number;
   free: number;
   by_channel: Record<string, number>;
   /** Directories whose form the automatic runner has filed and had confirmed. */
   automated: number;
+  /** What a Full launch goes through: directories and launch sites with a submit page and no fee we know of. */
+  launchable: number;
   /** Not tried yet, and their HTML says the form can be filed. */
   likely: number;
   /** Free against a badge or a link back. */
@@ -593,6 +600,7 @@ export async function catalogStats(db: Db, now: number = Date.now()): Promise<Ca
     `SELECT COUNT(*) AS total,
         SUM(d.fee_status IN ('source_labeled_free', 'verified_free')) AS free,
         SUM(m.outlook = 'works') AS automated,
+        SUM(${LAUNCHABLE}) AS launchable,
         SUM(m.outlook IS NULL AND d.auto_hint = 'likely') AS likely,
         SUM(d.badge_program = 'required') AS badge,
         SUM(d.discovered_at IS NOT NULL) AS discovered,
@@ -601,5 +609,5 @@ export async function catalogStats(db: Db, now: number = Date.now()): Promise<Ca
     new Date(now - 86_400_000).toISOString(),
   ))!;
   const n = (k: string) => Number(t[k] ?? 0);
-  return { total: n('total'), free: n('free'), by_channel: by, automated: n('automated'), likely: n('likely'), badge: n('badge'), discovered: n('discovered'), discovered_last_day: n('discovered_last_day') };
+  return { total: n('total'), free: n('free'), by_channel: by, automated: n('automated'), launchable: n('launchable'), likely: n('likely'), badge: n('badge'), discovered: n('discovered'), discovered_last_day: n('discovered_last_day') };
 }

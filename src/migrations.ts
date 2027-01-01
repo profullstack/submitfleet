@@ -639,4 +639,9 @@ CREATE INDEX discovery_hosts_revisited ON discovery_hosts (revisited_at)`,
   created_at TEXT NOT NULL
 )`,
   },
+  {
+    // Full launch: the whole catalog with no cap on automatic submissions, until this date.
+    version: 21,
+    sql: `ALTER TABLE users ADD COLUMN full_until TEXT`,
+  },
 ];

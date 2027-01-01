@@ -8,6 +8,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { descriptorResponse, footerHtml, latestTemplate } from '@profullstack/footer';
 import * as auth from './auth.js';
+import { PLANS } from './billing.js';
 import { PROFILE_ENHANCE_SCRIPT, renderProfileFields, validateProfile } from '@profullstack/profile';
 import { escapeHtml } from './adapters/tinylaunch.js';
 import { loginMail, signupMail, type Mailer } from './mail.js';
@@ -124,6 +125,9 @@ function safeNext(raw: string | undefined): string {
   return raw && /^\/(?!\/)[\w\-./?=&%#]*$/.test(raw) ? raw : '/app';
 }
 
+/** The plan someone chose before they had an account. */
+const BUY_COOKIE = 'sf_buy';
+
 export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: SubmitFleet, opts: WebOptions): void {
   const files = loadStatic();
   const page = (name: string) => files.get(name)!.body.toString('utf8');
@@ -203,20 +207,55 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   });
 
   // ── Pages ──
+  /** A page that shows plans, with live prices and catalog counts filled in. The headline count is rounded down to a hundred. */
+  const priced = (name: string, stats: Awaited<ReturnType<SubmitFleet['catalogStats']>>) => {
+    const n = (v: number) => v.toLocaleString('en-US');
+    const [pro, full] = [fleet.billing.offer('pro'), fleet.billing.offer('full')];
+    const fill: Record<string, string> = {
+      FREE_SUBMISSIONS: String(fleet.billing.config.freeSubmissions),
+      AUTO: n(fleet.auto.config.perPeriod),
+      PRICE: String(pro.priceUsd),
+      PRO_DAYS: String(pro.days),
+      FULL_PRICE: String(full.priceUsd),
+      FULL_DAYS: String(full.days),
+      LAUNCHABLE: n(stats.launchable >= 100 ? Math.floor(stats.launchable / 100) * 100 : stats.launchable),
+      TOTAL: n(stats.total),
+      FREE: n(stats.free),
+      DIRECTORIES: n((stats.by_channel.directory ?? 0) + (stats.by_channel.citation ?? 0)),
+      LAUNCH: n(stats.by_channel['product-launch-site'] ?? 0),
+      AUTOMATED: n(stats.automated),
+    };
+    return page(name).replace('{{PLANS}}', () => page('plans.html')).replace(/\{\{([A-Z_]+)\}\}/g, (m, k: string) => fill[k] ?? m);
+  };
+  app.get('/pricing', async (c) => {
+    const nonce = newNonce();
+    const footer = await siteFooter([{ label: 'Home', href: '/' }, { label: 'Submit a directory', href: '/submit' }, { label: 'Docs', href: '/docs' }, { label: 'Status', href: '/status' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }], nonce);
+    return html(c, priced('pricing.html', await fleet.catalogStats()).replace('{{FOOTER}}', () => footer), 200, nonce);
+  });
+  // A buy button anywhere: straight to the payment page when signed in, else sign-up first. The choice is
+  // remembered on this device, because a new account comes back through an emailed link.
+  app.get('/buy/:plan', async (c) => {
+    const plan = PLANS.find((p) => p === c.req.param('plan'));
+    if (!plan) return c.redirect('/pricing');
+    const user = await auth.sessionUser(fleet.db, getCookie(c, auth.SESSION_COOKIE));
+    if (!user) {
+      setCookie(c, BUY_COOKIE, plan, { httpOnly: true, secure: origin(c).startsWith('https:'), sameSite: 'Lax', path: '/', maxAge: 86_400 });
+      return c.redirect(`/signup?next=${encodeURIComponent(`/buy/${plan}`)}`);
+    }
+    deleteCookie(c, BUY_COOKIE, { path: '/' });
+    try {
+      if (!auth.allow(`buy:${user.id}`, 10, 600_000)) throw new SubmitFleetError('rate_limited', 'Too many attempts. Wait a few minutes.');
+      return c.redirect((await fleet.billing.checkout(user, origin(c), plan)).url);
+    } catch (e) {
+      if (!(e instanceof SubmitFleetError)) throw e;
+      return html(c, page('error.html').replace('{{MESSAGE}}', escapeHtml(e.message)), 503);
+    }
+  });
   app.get('/', async (c) => {
     const stats = await fleet.catalogStats();
     const nonce = newNonce();
-    const body = page('index.html')
-      .replace('{{FOOTER}}', await siteFooter([{ label: 'Submit a directory', href: '/submit' }, { label: 'Docs', href: '/docs' }, { label: 'Status', href: '/status' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }, { label: 'Sign in', href: '/login' }], nonce))
-      .replaceAll('{{FREE_SUBMISSIONS}}', String(fleet.billing.config.freeSubmissions))
-      .replaceAll('{{AUTO}}', String(fleet.auto.config.perPeriod))
-      .replaceAll('{{PRICE}}', String(fleet.billing.config.priceUsd))
-      .replaceAll('{{PRO_DAYS}}', String(fleet.billing.config.days))
-      .replaceAll('{{TOTAL}}', String(stats.total))
-      .replaceAll('{{FREE}}', String(stats.free))
-      .replaceAll('{{DIRECTORIES}}', String((stats.by_channel.directory ?? 0) + (stats.by_channel.citation ?? 0)))
-      .replaceAll('{{LAUNCH}}', String(stats.by_channel['product-launch-site'] ?? 0))
-      .replaceAll('{{AUTOMATED}}', String(stats.automated));
+    const body = priced('index.html', stats)
+      .replace('{{FOOTER}}', await siteFooter([{ label: 'Pricing', href: '/pricing' }, { label: 'Submit a directory', href: '/submit' }, { label: 'Docs', href: '/docs' }, { label: 'Status', href: '/status' }, { label: 'GitHub', href: 'https://github.com/profullstack/submitfleet' }, { label: 'Sign in', href: '/login' }], nonce));
     return html(c, body, 200, nonce);
   });
   // Sign-up asks for the profile fields (the form has its own email box); sign-in never does.
@@ -273,7 +312,7 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   );
   app.get('/sitemap.xml', (c) => {
     const o = origin(c);
-    const urls = (['/', '/submit', '/docs', '/status', '/signup', '/login'] as const)
+    const urls = (['/', '/pricing', '/submit', '/docs', '/status', '/signup', '/login'] as const)
       .map((p) => `  <url><loc>${escapeHtml(o + p)}</loc></url>`)
       .join('\n');
     return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`, 200, {
@@ -284,6 +323,9 @@ export function mountWeb(app: Hono<{ Variables: { actor: Actor } }>, fleet: Subm
   const appShell = async (c: Context) => {
     const user = await auth.sessionUser(fleet.db, getCookie(c, auth.SESSION_COOKIE));
     if (!user) return c.redirect(`/login?next=${encodeURIComponent(new URL(c.req.url).pathname)}`);
+    // They pressed a buy button before they had an account: take them on to it, once.
+    const buy = c.req.path === '/app' && PLANS.find((p) => p === getCookie(c, BUY_COOKIE));
+    if (buy) return c.redirect(`/buy/${buy}`);
     return html(c, page('app.html'));
   };
   // Invite landing: remembers the code on this device, then sign-up. Outside every gate.

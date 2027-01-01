@@ -66,6 +66,8 @@ const MAX_ASSET_BYTES = 5 * 1024 * 1024;
 const SCOUT_CHUNK = 25;
 /** New working directories that make a campaign for a product at once; fewer wait until its last campaign is a day old. */
 const FAN_OUT_AT = 10;
+/** Directories one step of a full launch plans over: one request, one campaign. */
+const FULL_CHUNK = 1000;
 
 export class SubmitFleet {
   readonly adapters: Map<string, Adapter>;
@@ -341,6 +343,42 @@ export class SubmitFleet {
       await withDeadline(this.productLogoFromCandidates(a, productId, facts.icon_candidates.slice(0, 3)).then(() => true, () => false), BATCH_LOGO_MS, false);
     }
   }
+
+  /**
+   * Full launch: one step over the whole catalog for one approved product. Takes the next directories (by id)
+   * that fit and that the product is not in line for yet, and plans, approves and starts a campaign on them: the
+   * owner pressing the button is the approval. Call again with `next` until it is null. Run it again later and
+   * only what was added to the catalog since is queued.
+   */
+  fullLaunch = async (a: Actor, productId: string, after = '', chunk = FULL_CHUNK): Promise<{ queued: number; campaign_id: string | null; next: string | null }> => {
+    if (a.role !== 'owner') throw new SubmitFleetError('owner_required', 'only the owner can start a full launch');
+    if (this.billing.enabled && !(await this.billing.isFull(a.workspaceId))) {
+      const o = this.billing.offer('full');
+      throw new SubmitFleetError('payment_required', `Launching across the whole catalog is part of Full launch: $${o.priceUsd} for ${o.days} days.`, { price_usd: o.priceUsd, days: o.days });
+    }
+    const product = await products.requireProduct(this.db, a.workspaceId, productId);
+    if (!product.approved_at) throw new SubmitFleetError('product_facts_unapproved', 'approve the product details first');
+    const rows = await all<Record<string, unknown>>(
+      this.db,
+      `SELECT d.* FROM destinations d LEFT JOIN directory_memory m ON m.destination_id = d.id
+        WHERE d.id > ? AND ${catalog.LAUNCHABLE}
+          AND NOT EXISTS (SELECT 1 FROM intents i WHERE i.destination_id = d.id AND i.workspace_id = ? AND i.product_id = ?)
+        ORDER BY d.id LIMIT ?`,
+      after, a.workspaceId, productId, chunk,
+    );
+    const next = rows.length === chunk ? String(rows[rows.length - 1]!.id) : null;
+    const slugs = rows.map(catalog.rowToDestination).filter((d) => relevance(product, d).fit !== 'weak').map((d) => d.slug);
+    if (!slugs.length) return { queued: 0, campaign_id: null, next };
+    const plan = await this.campaignPlan(a, { productId, destinations: slugs, channels: catalog.DEFAULT_CHANNELS, includeUnknownPricing: true });
+    const id = plan.campaign.id;
+    if (plan.counts.executable === 0) {
+      await campaigns.cancelCampaign(this.db, a.workspaceId, id).catch(() => undefined);
+      return { queued: 0, campaign_id: null, next };
+    }
+    const req = await this.approvalRequest(a, id);
+    await this.approvalGrant(a, id, req.scope_hash);
+    return { queued: (await this.campaignRun(a, id)).queued, campaign_id: id, next };
+  };
 
   // ── Our own workspaces: new directories go in line by themselves ──
 

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { BATCH_MAX, type SubmitFleet } from './service.js';
 import { SubmitFleetError } from './util.js';
 import { allow } from './auth.js';
+import { PLANS } from './billing.js';
 import { SUBMIT_MAX } from './discovery.js';
 import type { Actor } from './workspaces.js';
 
@@ -60,9 +61,9 @@ export function buildMcpServer(fleet: SubmitFleet, actor: Actor): McpServer {
     return actor.id.slice(5);
   };
   s.registerTool('submitfleet_plan', { description: 'The signed-in person\'s plan: free or pro, and until when.', inputSchema: {}, annotations: read }, wrap(async () => fleet.rewards.plan(personId())));
-  s.registerTool('submitfleet_upgrade', { description: 'A payment page for more Pro days (any coin or PayPal). Give the link to the person: only they can pay.', inputSchema: {}, annotations: read }, wrap(async () => {
+  s.registerTool('submitfleet_upgrade', { description: 'A payment page for Pro or a Full launch (any coin or PayPal). Give the link to the person: only they can pay.', inputSchema: { plan: z.enum(PLANS).default('pro') }, annotations: read }, wrap(async (a) => {
     const u = await getUser(fleet.db, personId());
-    return fleet.billing.checkout({ id: u!.id, email: u!.email }, (fleet.config.publicOrigin ?? 'https://submitfleet.pwa.pit.world').replace(/\/+$/, ''));
+    return fleet.billing.checkout({ id: u!.id, email: u!.email }, (fleet.config.publicOrigin ?? 'https://submitfleet.pwa.pit.world').replace(/\/+$/, ''), a.plan);
   }));
   s.registerTool('submitfleet_redeem_code', { description: 'Redeem a credit code someone gave the signed-in person, for Pro days.', inputSchema: { code: z.string().min(1).max(64) }, annotations: write }, wrap(async (a) => {
     if (!allow(`redeem:${actor.id}`, 10, 600_000)) throw new SubmitFleetError('rate_limited', 'too many attempts; wait a few minutes');

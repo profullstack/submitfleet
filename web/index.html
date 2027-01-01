@@ -22,7 +22,7 @@
     <a class="brand" href="/"><img src="/assets/icon.svg" alt=""> SubmitFleet</a>
     <nav>
       <a class="link hide-sm" href="#how">How it works</a>
-      <a class="link hide-sm" href="#pricing">Pricing</a>
+      <a class="link hide-sm" href="/pricing">Pricing</a>
       <a class="link hide-sm" href="/docs">Docs</a>
       <a class="link" href="/login">Sign in</a>
       <a class="btn primary" href="/signup">Get started</a>
@@ -96,9 +96,10 @@
   </section>
 
   <section class="block wrap" id="pricing">
-    <h2>Pricing</h2>
-    <p class="sub">Your first {{FREE_SUBMISSIONS}} prepared submissions are free. Pro is ${{PRICE}} for {{PRO_DAYS}} days: we submit to up to {{AUTO}} directories for you, in a browser of your own, and prepare all the others. For all your products. Pay with any coin or PayPal. It does not renew by itself.</p>
-    <p><a class="btn primary lg" href="/signup">Start with {{FREE_SUBMISSIONS}} free submissions</a></p>
+    <h2>${{FULL_PRICE}}. {{LAUNCHABLE}}+ directories.</h2>
+    <p class="sub">One payment, one product profile, the whole catalog. Or start with {{FREE_SUBMISSIONS}} free submissions.</p>
+    {{PLANS}}
+    <p class="plan-note"><a href="/pricing">Compare plans and read what to expect</a></p>
   </section>
 
   <section class="block wrap">

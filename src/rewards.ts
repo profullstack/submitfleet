@@ -146,9 +146,9 @@ export class Rewards {
 
   /**
    * The one grant path: Pro days written where a paid plan would write them. Idempotent on
-   * (user, source); returns the new pro_until, or null when this source was already granted.
+   * (user, source). A Full launch includes Pro and also pushes full_until. Returns the new pro_until, or null when this source was already granted.
    */
-  async grantProDays(userId: string, days: number, source: string): Promise<string | null> {
+  async grantProDays(userId: string, days: number, source: string, full = false): Promise<string | null> {
     const count = Math.floor(Number(days));
     if (!Number.isInteger(count) || count < 1 || count > MAX_CODE_DAYS) throw new SubmitFleetError('invalid_request', `a grant must be 1 to ${MAX_CODE_DAYS} days`);
     const ts = new Date(this.now()).toISOString();
@@ -159,11 +159,15 @@ export class Rewards {
         await tx.rollback();
         return null;
       }
-      const u = (await tx.execute({ sql: 'SELECT pro_until FROM users WHERE id = ?', args: [userId] })).rows[0];
+      const u = (await tx.execute({ sql: 'SELECT pro_until, full_until FROM users WHERE id = ?', args: [userId] })).rows[0];
       if (!u) throw new SubmitFleetError('not_found', 'user');
       const base = Math.max(this.now(), u.pro_until ? Date.parse(String(u.pro_until)) : 0);
       const until = new Date(base + count * DAY_MS).toISOString();
       await tx.execute({ sql: 'UPDATE users SET pro_until = ?, updated_at = ? WHERE id = ?', args: [until, ts, userId] });
+      if (full) {
+        const from = Math.max(this.now(), u.full_until ? Date.parse(String(u.full_until)) : 0);
+        await tx.execute({ sql: 'UPDATE users SET full_until = ? WHERE id = ?', args: [new Date(from + count * DAY_MS).toISOString(), userId] });
+      }
       await tx.commit();
       return until;
     } catch (e) {
@@ -175,12 +179,16 @@ export class Rewards {
   }
 
   async plan(userId: string) {
-    const u = await one<{ pro_until: string | null }>(this.db, 'SELECT pro_until FROM users WHERE id = ?', userId);
+    const u = await one<{ pro_until: string | null; full_until: string | null }>(this.db, 'SELECT pro_until, full_until FROM users WHERE id = ?', userId);
     const until = u?.pro_until ?? null;
     const active = !!until && Date.parse(until) > this.now();
+    const fullUntil = u?.full_until ?? null;
+    const fullActive = !!fullUntil && Date.parse(fullUntil) > this.now();
     const grants = await all<{ source: string; days: number; created_at: string }>(this.db, 'SELECT source, days, created_at FROM plan_grants WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', userId);
     return {
-      plan: active ? 'pro' : 'free',
+      plan: fullActive ? 'full' : active ? 'pro' : 'free',
+      full_until: fullUntil,
+      full_active: fullActive,
       pro_until: until,
       pro_active: active,
       days_left: active ? Math.ceil((Date.parse(until!) - this.now()) / DAY_MS) : 0,
