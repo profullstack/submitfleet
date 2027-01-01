@@ -212,8 +212,8 @@ export function buildApp(fleet: SubmitFleet, opts: { allowedOrigins?: string[]; 
     await next();
   });
   worker.post('/claim', async (c) => {
-    const b = await body(c, z.object({ worker: z.string().min(1).max(60), engine: z.number().int().min(1).max(1000).default(1), handoff: z.boolean().default(false) }));
-    const job = await fleet.auto.claim(b.worker, b.engine, b.handoff);
+    const b = await body(c, z.object({ worker: z.string().min(1).max(60), engine: z.number().int().min(1).max(1000).default(1), handoff: z.boolean().default(false), boot: z.boolean().default(false) }));
+    const job = await fleet.auto.claim(b.worker, b.engine, b.handoff, b.boot);
     if (!job) return c.json({ job: null });
     const kit = await fleet.submissionKit({ id: 'auto', role: 'agent', workspaceId: job.workspace_id }, job.intent_id);
     return c.json({ job: { ...job, destination: kit.destination, fields: kit.fields } });

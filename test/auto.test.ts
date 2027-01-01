@@ -253,6 +253,15 @@ describe('automatic submission', () => {
     const r = await app.request('/api/v1/overview');
     expect(r.status).toBe(401);
   });
+  it('a worker that was killed closes its own open run when it starts again', async () => {
+    const a = await customer('a', 2);
+    await h.fleet.auto.set(a, true, true);
+    const dead = await claim();
+    expect(await claim()).toBeNull();
+    expect((await worker('/claim', { worker: 'other', boot: true })).body.job).toBeNull();
+    const job = (await worker('/claim', { worker: 'w1', boot: true })).body.job;
+    expect(job.intent_id).not.toBe(dead.intent_id);
+  });
   it('a directory that keeps failing goes behind the ones that may not', async () => {
     const a = await customer('a', 2);
     h.fleet.billing.config.admins = ['u_a', 'u_b'];
